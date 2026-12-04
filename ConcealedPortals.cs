@@ -438,7 +438,8 @@ namespace TortalPortal
             });
 
             Plugin.Log.LogInfo($"TortalPortal: {who.Name} found the concealed gate '{tag}' at {zdo.GetPosition().x:0},{zdo.GetPosition().z:0}{(shared ? " - revealed to everyone" : "")}.");
-            ServerPeers.Toast(who, $"Gate found: {tag}", center: true);
+            // English on the wire (9L trap 2): a 1.7.0 client shows it in its own language, a 1.6.6 one as sent.
+            ServerPeers.Toast(who, TortalText.Wire("tortal_wire_gate_found", tag), center: true);
 
             // Shared discovery means every other player's set changed too, so everyone is re-checked; otherwise
             // only the finder needs telling, and immediately rather than on the next poll.
@@ -561,7 +562,8 @@ namespace TortalPortal
                 if (nview == null || !nview.IsValid()) return true;
                 if (!IsUndiscoveredHere(nview.GetZDO())) return true;
 
-                __result = Localization.instance.Localize("Silent gate\n[<color=yellow><b>$KEY_Use</b></color>] Touch the runes");
+                __result = Localization.instance.Localize(TortalText.L("tortal_hover_silent_gate") +
+                    "\n[<color=yellow><b>$KEY_Use</b></color>] " + TortalText.L("tortal_hover_touch_runes"));
                 return false;
             }
             catch (Exception ex)

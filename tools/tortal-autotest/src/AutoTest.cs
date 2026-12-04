@@ -55,6 +55,19 @@ namespace TortalAutoTest
             if (float.TryParse(Environment.GetEnvironmentVariable("TP_AUTOTEST_TIMEOUT") ?? "", NumberStyles.Float, IC, out float t) && t > 60f)
                 timeoutSeconds = t;
 
+            // Windows (no fake HOME, run-autotest.ps1): every character and world this run makes goes to the run's own save
+            // folder, never the owner's AppData\LocalLow\IronGate. Utils.SetSaveDataPath is what the dedicated server's
+            // -savedir calls; the client never parses -savedir, so the driver sets it. Refuse if it is unset on Windows.
+            // (Sailwright's, Njord's and DvergrAllies' drivers, 2026-12-03/04.)
+            string saveDir = Environment.GetEnvironmentVariable("TP_AUTOTEST_SAVEDIR");
+            if (!string.IsNullOrEmpty(saveDir))
+            {
+                Directory.CreateDirectory(saveDir);
+                Utils.SetSaveDataPath(saveDir);
+            }
+            else if (Application.platform == RuntimePlatform.WindowsPlayer)
+                saveRefusal = "TP_AUTOTEST_SAVEDIR is not set: on Windows the run would write the owner's real Valheim saves";
+
             ErrorWatch.Install();
             H = new Harmony("wubarrk.tortalautotest");
             Patch(typeof(Terminal), nameof(Terminal.AddString), new[] { typeof(string) }, postfix: nameof(OnConsolePostfix));
@@ -253,6 +266,12 @@ namespace TortalAutoTest
                 yield return Quit();
                 yield break;
             }
+            if (saveRefusal != null)
+            {
+                Result("FAIL", "safety refusal", saveRefusal);
+                yield return Quit("safety refusal");
+                yield break;
+            }
             StartCoroutine(Mute());
             yield return new WaitForSecondsRealtime(4f);
 
@@ -261,6 +280,9 @@ namespace TortalAutoTest
 
             var phases = new (string, string, Func<IEnumerator>)[]
             {
+                ("U", "menus schema v2: every window and rule that can be checked", PhaseU),
+                ("L", "9L: every language, every token, glyphs on screen", PhaseL),
+                ("P", "portal access profiles: Public, Owner only, Guild, Admins only, as destination and source", PhaseP),
                 ("D", "die away from the spawn and get a corpse gate", PhaseD),
                 ("G", "the grave ward: through the gate, no damage for the ward, then damage again", PhaseG),
                 ("S", "a swing ends the ward early", PhaseS),
@@ -331,6 +353,31 @@ namespace TortalAutoTest
                 }
                 yield return new WaitForSecondsRealtime(1f);
             }
+        }
+
+        static string saveRefusal;
+
+        // ------------------------------------------------------------------------------------------ measuring inside OnGUI
+
+        /// <summary>Work that needs a live IMGUI context (GUIStyle.CalcSize on the gilt styles): set by a phase, run once in
+        /// the next Repaint of this plugin's OnGUI, its answer left in <see cref="guiAnswer"/>.</summary>
+        static Func<string> guiRequest;
+        static string guiAnswer;
+
+        void OnGUI()
+        {
+            if (guiRequest == null || Event.current.type != EventType.Repaint) return;
+            Func<string> f = guiRequest;
+            guiRequest = null;
+            try { guiAnswer = f(); } catch (Exception e) { guiAnswer = "threw: " + e.Message; }
+        }
+
+        /// <summary>Runs <paramref name="f"/> in the next OnGUI repaint; the answer is in <see cref="guiAnswer"/> (null if none came).</summary>
+        static IEnumerator InGui(Func<string> f)
+        {
+            guiAnswer = null;
+            guiRequest = f;
+            yield return WaitFor(() => guiAnswer != null, 3f);
         }
 
         IEnumerator Mute()

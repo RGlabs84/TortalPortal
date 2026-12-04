@@ -10,7 +10,7 @@ namespace TortalPortal
     {
         public const string PluginGUID = "wubarrk.TortalPortal";
         public const string PluginName = "TortalPortal";
-        public const string PluginVersion = "1.6.6";
+        public const string PluginVersion = "1.7.0";
 
         private readonly Harmony _harmony = new Harmony(PluginGUID);
 
@@ -26,6 +26,7 @@ namespace TortalPortal
             typeof(SecurityPatch),
             typeof(TamesPatch),
             typeof(InputFocusPatch),
+            typeof(WindowInputPatch),
             typeof(MessageHudPatch),
             typeof(MapInputPatch),
             typeof(ScatterCommand),
@@ -48,6 +49,11 @@ namespace TortalPortal
             Log = Logger;
 
             Configuration.Init(Config);
+
+            // 9L (Core/TortalLocalization.cs): the files are read once here; a Localization that is already up gets the
+            // words now, every later one through the Localization.SetupLanguage postfix (WindowInputPatch).
+            TortalLocalization.Setup();
+            try { if (Localization.instance != null) TortalLocalization.Apply(Localization.instance, null); } catch { }
 
             // Has to happen before ZNet.Awake wires up the ConfigSync RPCs, or the portal index would not be
             // part of the login handshake.

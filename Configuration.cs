@@ -48,7 +48,7 @@ namespace TortalPortal
         public static ConfigSync configSync = new ConfigSync("wubarrk.TortalPortal")
         {
             DisplayName = "Total Portal Control System",
-            CurrentVersion = "1.6.6",
+            CurrentVersion = "1.7.0",
             // NO floor change for 1.6.6 either: the can't-teleport notice is client-only text, nothing on the wire.
             // NO floor change for 1.6.5, which adds the grave ward (CorpseRunArrivalWardSeconds). The ward runs
             // entirely on the arriving player's own client; an older client gets no ward and reads the new synced
@@ -156,7 +156,9 @@ namespace TortalPortal
             // the handshake rather than let in to desync. Every client has to update alongside the server.
             // Note it also cuts the other way while testing - a 1.4.0 client will now refuse a server below
             // 1.4.0, because the check is symmetric.
-            MinimumRequiredVersion = "1.5.0"
+            // 1.7.0 (owner, 2026-12-04): portal access profiles (PortalAccess). A 1.6.6 client cannot read a portal's
+            // profile from the index and would list, mark and open every restricted portal, so the floor goes up with it.
+            MinimumRequiredVersion = "1.7.0"
         };
 
         // Where the migration stamp lives. Named here so ConfigMigration can find it in a raw file that
@@ -214,6 +216,14 @@ namespace TortalPortal
         public static ConfigEntry<bool> showPreviews;
         public static ConfigEntry<bool> openFavoritesView;
         public static ConfigEntry<bool> focusSearchOnOpen;
+        // Menus schema v2 (1.7.0): where each window was left. Local, never synced - where you put a window is yours.
+        public const string WindowsSection = "7 - Windows";
+        public static ConfigEntry<float> windowDestinationX;
+        public static ConfigEntry<float> windowDestinationY;
+        public static ConfigEntry<float> windowPinX;
+        public static ConfigEntry<float> windowPinY;
+        public static ConfigEntry<float> windowConfigX;
+        public static ConfigEntry<float> windowConfigY;
         public static ConfigEntry<bool> enableDebugMode;
         public static ConfigEntry<bool> selfHealingPortals;
         public static ConfigEntry<bool> enableCorpseRun;
@@ -455,6 +465,22 @@ namespace TortalPortal
                 new ConfigDescription(
                     "FLAT points added to every text size in the portal windows, applied after UITextScale. Fatty shares this theme and has the same setting - set both to the same number and the two mods' windows read identically. 0 = the theme's own base sizes.",
                     new AcceptableValueRange<int>(-6, 24)));
+
+            // Menus schema v2: written once when a window is let go after a drag, never per frame (a ConfigEntry setter
+            // rewrites the whole file). -1 = the window's own default spot. A spot saved on a bigger screen is pulled
+            // back onto this one when the window opens.
+            windowDestinationX = config.Bind("7 - Windows", "DestinationWindowX", -1f,
+                "Where the destination window was left (left edge, screen pixels). -1 = its default spot at the left of the screen, beside the map. Drag the window by any empty part to move it; it is remembered when you let go.");
+            windowDestinationY = config.Bind("7 - Windows", "DestinationWindowY", -1f,
+                "Where the destination window was left (top edge, screen pixels). -1 = centred top to bottom.");
+            windowPinX = config.Bind("7 - Windows", "PinWindowX", -1f,
+                "Where the PIN window was left (left edge, screen pixels). -1 = centred.");
+            windowPinY = config.Bind("7 - Windows", "PinWindowY", -1f,
+                "Where the PIN window was left (top edge, screen pixels). -1 = centred.");
+            windowConfigX = config.Bind("7 - Windows", "ConfigureWindowX", -1f,
+                "Where the portal configuration window was left (left edge, screen pixels). -1 = centred.");
+            windowConfigY = config.Bind("7 - Windows", "ConfigureWindowY", -1f,
+                "Where the portal configuration window was left (top edge, screen pixels). -1 = centred.");
 
             enableDebugMode = config.Bind("4 - Debug", "EnableDebugLogging", false, "Enable verbose logging to the console for debugging UI and teleportation events.");
 

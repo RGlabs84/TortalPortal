@@ -4,7 +4,7 @@
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>TortalPortal</AssemblyName>
     <Description>Total Portal Control System for Valheim</Description>
-    <Version>1.6.6</Version>
+    <Version>1.7.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <RootNamespace>TortalPortal</RootNamespace>
@@ -13,7 +13,8 @@
          file and line numbers. Deterministic + PathMap: no builder's home path in the DLL or PDB, and a rebuild of
          unchanged source is byte-identical. No SourceLink: it would embed the local repo path and the git commit. -->
     <Deterministic>true</Deterministic>
-    <PathMap>$(MSBuildProjectDirectory)=TortalPortal</PathMap>
+    <!-- PathMap covers the project, ../libs-Tools and the NuGet root (2026-11-29: the PDB held /home/... paths of linked files) -->
+    <PathMap>$(MSBuildProjectDirectory)=TortalPortal,$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../libs-Tools'))=libs-Tools,$(NuGetPackageRoot)=nuget/</PathMap>
     <DebugType>portable</DebugType>
     <EnableSourceLink>false</EnableSourceLink>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
@@ -22,6 +23,11 @@
   <ItemGroup>
     <!-- The in-game test driver lives under tools/ and never ships. -->
     <Compile Remove="tools/**" />
+    <!-- Menus schema v2 (1.7.0): the shared gilt-frame theme, never a copy (libs-Tools/IMPLEMENTATIONS/MENUS-SCHEMA-V2.md).
+         TortalPortal's own UI/TortalUITheme.cs was the origin of this file and is removed. -->
+    <Compile Include="..\libs-Tools\SharedUI\GiltFrameTheme.cs" Link="UI\GiltFrameTheme.cs" />
+    <!-- 9L: English plus nine languages, embedded so they always match the DLL (Core/TortalLocalization.cs). -->
+    <EmbeddedResource Include="Translations\**\tortalportal.json" LogicalName="TortalPortal.Translations.$([System.String]::Copy('%(RecursiveDir)').Replace('\','').Replace('/','')).json" />
   </ItemGroup>
 
   <ItemGroup>
@@ -77,6 +83,11 @@
     </Reference>
     <Reference Include="UnityEngine.UIModule">
       <HintPath>..\libs-Tools\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- 1.7.0 menus schema v2: a window's spot is written once the mouse button is up (Input.GetMouseButton), as Njord and Fatty. -->
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>..\libs-Tools\UnityEngine.InputLegacyModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.IMGUIModule">

@@ -106,7 +106,7 @@ namespace TortalPortal
                 if (nview != null && nview.IsValid() && nview.IsOwner())
                 {
                     nview.GetZDO().Set("PortalPIN", text);
-                    Player.m_localPlayer.Message(MessageHud.MessageType.Center, string.IsNullOrEmpty(text) ? "Portal lock removed." : "Portal PIN set.");
+                    Player.m_localPlayer.Message(MessageHud.MessageType.Center, TortalText.L(string.IsNullOrEmpty(text) ? "tortal_msg_lock_removed" : "tortal_msg_pin_set"));
                 }
                 return false; // Skip vanilla tag setting
             }

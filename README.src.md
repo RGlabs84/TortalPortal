@@ -23,17 +23,21 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 
 ---
 
-{{rune ᛞ | NEW IN {{version}} | IT TELLS YOU WHY | 8b1e1e}}
+{{rune ᛞ | NEW IN {{version}} | WHO MAY PASS, IN YOUR LANGUAGE | 8b1e1e}}
 
-**Walk up to a portal with ore or metal in your bag and it now says so, in the middle of the screen, naming what is stopping you.**
+**Choose who may use each portal, move every window where you want it, and read it all in your own language.**
 
 | You | It |
 |---|---|
-| **reach a portal carrying something that can't travel** | the centre of the screen reads *You can't teleport with: Copper Ore, Tin Ore*, so a quiet gate no longer looks broken |
-| **store or drop the items** | the destination window opens as usual |
-| **run an item filter** | the names follow your server's {{key FilterMode}}, {{key WhitelistItems}} and {{key BlacklistItems}}, the same rules the gate uses |
+| **press Access in a portal's configuration** | pick **Public**, **Owner only**, **Guild** (Smoothbrain's Guilds) or **Admins only**: everyone else never sees it as a destination and cannot leave by it |
+| **drag a window by any empty part** | it stays there, remembered when you let go ({{key DestinationWindowX}} and friends, local to you) |
+| **play on a short screen** | the window never runs off the bottom: its contents scroll |
+| **press Esc** | closes the window that is open, and only that: the pause menu stays shut |
+| **give a gate a map icon** | eight new place marks to pick from: longhouse, farm, mine, forge, dock, trader, crypt and boss altar |
+| **hover a button** | a short note at the cursor says what it does |
+| **set Valheim to German, French, Spanish, Portuguese (Brazil), Russian, Polish, Chinese, Korean or Japanese** | every window, message and gate text follows, biomes in the game's own words |
 
-🔹 Once per walk-up, never repeated while you stand there · 🔹 Silent at a concealed gate nobody has found, so it can't give one away
+🔹 **Server and every player must update together: 1.7.0 is the new minimum version** · 🔹 The nine translations are **machine translations**, not yet checked by a native speaker · 🔹 **Fix a word, or add your language:** drop a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/`; `TEMPLATE-English.json` beside it lists every key · 🔹 Portal names and config setting names stay as they are · 🔹 Without Guilds installed, a Guild portal acts as Owner only
 
 ---
 
@@ -59,7 +63,7 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 | 📍 **look at the map** | every gate is marked; your chosen one is drawn larger and in red |
 | 🖱️ **click a marker** | selects that gate; click it again to travel |
 | 💛 **star a gate** | favorites sort to the top, and the window opens as a one-click strip of them |
-| 🎯 **give a gate an icon** | each portal picks its own map mark from a grid: eight ship in the box, and you can add your own |
+| 🎯 **give a gate an icon** | each portal picks its own map mark from a grid: sixteen ship in the box (eight new places in 1.7.0: longhouse, farm, mine, forge, dock, trader, crypt, altar), and you can add your own |
 
 <details>
 <summary>📖 <b>Read the saga</b> — where the list comes from, and why it is always complete</summary>
