@@ -43,7 +43,7 @@ namespace TortalPortal
             if (wasActive)
             {
                 Configuration.LogDebug($"Corpse run: grave ward ended ({why}).");
-                if (tellPlayer) Player.m_localPlayer?.Message(MessageHud.MessageType.TopLeft, "The grave ward fades.");
+                if (tellPlayer) Player.m_localPlayer?.Message(MessageHud.MessageType.TopLeft, TortalText.L("tortal_msg_ward_fades"));
             }
         }
 
@@ -63,7 +63,7 @@ namespace TortalPortal
                     float seconds = Configuration.corpseRunArrivalWardSeconds.Value;
                     if (seconds <= 0f) return;
                     _until = Time.time + seconds;
-                    __instance.Message(MessageHud.MessageType.Center, $"Grave ward: {seconds:0} s");
+                    __instance.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_ward_up", seconds.ToString("0")));
                     Configuration.LogDebug($"Corpse run: grave ward up for {seconds:0.#} s.");
                     return;
                 }

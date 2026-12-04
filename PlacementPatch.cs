@@ -107,7 +107,7 @@ namespace TortalPortal
                 int owned = CountPlayerPortals(playerID);
                 if (owned < maxPortals) return true;
 
-                __instance.Message(MessageHud.MessageType.Center, $"Maximum portals reached ({maxPortals}).");
+                __instance.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_max_portals", maxPortals));
                 __result = false;
                 LogRefusal(playerID, maxPortals, owned);
                 return false;

@@ -25,13 +25,14 @@ namespace TortalPortal
                 string text;
                 if (names.Count == 0)
                 {
-                    text = "You are carrying something that can't go through a portal.";
+                    text = TortalText.L("tortal_msg_blocked_unknown");
                 }
                 else
                 {
+                    // The item names are the game's own, already in the player's language (BlockedItemNames).
                     string list = string.Join(", ", names.Take(MaxNamed));
-                    if (names.Count > MaxNamed) list += $" and {names.Count - MaxNamed} more";
-                    text = $"You can't teleport with: {list}.\nStore or drop them to use the portal.";
+                    if (names.Count > MaxNamed) list = TortalText.L("tortal_msg_blocked_more", list, names.Count - MaxNamed);
+                    text = TortalText.L("tortal_msg_blocked_list", list);
                 }
                 player.Message(MessageHud.MessageType.Center, text);
             }

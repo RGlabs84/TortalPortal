@@ -51,7 +51,7 @@ REQUIRED = [
 # Map-pin icons: packaged as a set rather than named individually, but the COUNT is asserted, so a
 # lost folder fails the fold instead of shipping. Update EXPECTED_PINS when icons are added/removed.
 PINS_DIR = "plugins/TortalPortalPins/"
-EXPECTED_PINS = 8
+EXPECTED_PINS = 16   # 1.7.0: +8 "base and places" icons (tools/pin-icons/make-place-icons.ps1), owner-approved 2026-12-04
 
 # Present in HexiumDist but deliberately NOT in the package. A directory prefix or a suffix.
 EXCLUDED_PREFIXES = ["Screenies/"]   # README screenshots - documentation, not payload
@@ -76,7 +76,7 @@ def main() -> int:
     forge = libs / "readme-forge" / "forge_readme.py"
     if not forge.is_file():
         return fail(f"README forge not found at {forge}")
-    cmd = [sys.executable, "-I", str(forge), str(repo / "README.src.md"), str(dist / "README.md"),
+    cmd = [sys.executable, "-X", "utf8", "-I", str(forge), str(repo / "README.src.md"), str(dist / "README.md"),
            "--manifest", str(dist / "manifest.json"), "--code-root", str(repo)]
     if "--check-badges" in sys.argv:
         cmd.append("--check-badges")
@@ -144,7 +144,7 @@ def main() -> int:
     if not staged_pdb.is_file() or staged_pdb.read_bytes() != built_pdb.read_bytes():
         staged_pdb.write_bytes(built_pdb.read_bytes())
     pdb_check = libs / "pdb_match.py"
-    if subprocess.run([sys.executable, "-I", str(pdb_check), str(staged_dll)]).returncode != 0:
+    if subprocess.run([sys.executable, "-X", "utf8", "-I", str(pdb_check), str(staged_dll)]).returncode != 0:
         return fail("pdb_match.py: the PDB does not match the DLL, or it records a home path")
     print(f"      DLL SHA256: {dll_sha}")
     print(f"      DLL embeds v{version}: yes ({len(dll_bytes):,} bytes)")

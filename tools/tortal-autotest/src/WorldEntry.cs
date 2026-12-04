@@ -27,7 +27,10 @@ namespace TortalAutoTest
             const string guid = "wubarrk.TortalPortal";
             bool loaded = BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey(guid);
             Check(loaded, "plugin loaded", loaded ? guid + " " + BepInEx.Bootstrap.Chainloader.PluginInfos[guid].Metadata.Version : "not in Chainloader.PluginInfos");
-            foreach (var (type, method) in new[] { (typeof(Character), "RPC_Damage"), (typeof(Player), "UpdateTeleport"), (typeof(Humanoid), "StartAttack"), (typeof(Player), "OnSpawned") })
+            foreach (var (type, method) in new[] { (typeof(Character), "RPC_Damage"), (typeof(Player), "UpdateTeleport"), (typeof(Humanoid), "StartAttack"), (typeof(Player), "OnSpawned"),
+                                                   // 1.7.0: menus schema v2 (rule 8a/8b) and 9L
+                                                   (typeof(Player), "TakeInput"), (typeof(PlayerController), "TakeInput"), (typeof(ZInput), "Internal_GetMouseScrollWheel"),
+                                                   (typeof(Menu), "Show"), (typeof(Localization), "SetupLanguage"), (typeof(MessageHud), "ShowMessage") })
             {
                 var m = HarmonyLib.AccessTools.Method(type, method);
                 var info = m != null ? HarmonyLib.Harmony.GetPatchInfo(m) : null;

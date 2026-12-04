@@ -1,5 +1,38 @@
 # Changelog - TortalPortal
 
+## [1.7.0] — 2026-12-04
+
+*⚠️ **Floor raised: `MinimumRequiredVersion` is now 1.7.0.** The server and every player must update together. Portal access profiles travel in the server's portal index, and a 1.6.6 player cannot read them: they would see, mark and open every restricted portal. The server's messages still go out in English, and a 1.7.0 player sees them in their own language.*
+
+### 🔐 Who may use a portal
+- **Every portal now has an access profile**, set by its owner in the configuration window's new **Access** button: **Public** (the default, as before), **Owner only**, **Guild** or **Admins only**.
+- **A portal you may not use does not exist for you as a destination.** It is not in your destination list or favorites strip, it has no marker on your map, and clicking where it stands on the map does nothing.
+- **Nor can you leave by it.** Walking up to it opens no window. The centre of the screen says *This portal is restricted: Owner only.* (or the profile in question).
+- **Guild** is the owner's guild in Smoothbrain's **Guilds** mod. It is offered in the configuration window while you are in a guild, and stores that guild. Membership is read live from Guilds, so joining or leaving the guild changes what you can use. Without Guilds installed nobody is in a guild, so a Guild portal acts as Owner only.
+- **Admins only** means the server's admins (the adminlist, or the host).
+- **The owner may always use their own portal**, and so may admins while `AdminBypass` is on, as with PIN locks. A PIN still applies on top of the profile.
+- The destination window's details now show each portal's access profile.
+- Like the PIN, the profile is enforced by each player's own TortalPortal. Corpse gates and concealed gates keep their own rules and have no profile.
+
+### 🗺️ Eight new map icons
+- **Places to mark your gates with**, in the same white map-pin style as the first eight: `home_longhouse`, `farm_wheat`, `mine_pickaxe`, `forge_anvil`, `dock_boat`, `trader_pouch`, `dungeon_crypt` and `boss_altar`. Pick them from the configuration window's **Map icon** grid.
+- They ship in `plugins/TortalPortalPins` like the others, so a server never sends them to players.
+
+### 🪟 Windows you can move
+- **Every TortalPortal window is a real window now** (the destination list and its favorites strip, the PIN window, the configuration window): drag it by any empty part of the frame and it stays where you put it, saved once when you let go, in six new local settings under `7 - Windows` (`-1` = the default spot). A spot saved on a bigger screen is pulled back onto this one.
+- **Never taller than the screen.** On a short screen the window's contents scroll instead of running off the bottom.
+- **A Close button at the bottom of the destination window**, and a footer on every window saying how to close and move it. **Esc closes** whichever window is open (the PIN window and the full-size picture go back to the list, the configuration window cancels), and Esc no longer opens the pause menu on the same press.
+- **Hover hints**: the buttons, the list rows, the heart and the icons now explain themselves in a small note at the cursor. What the destination window's footer used to say lives there now.
+- **One window at a time**, and any window closes the moment the inventory or the pause menu opens, when its portal is destroyed, or when you die. While the configuration window, the PIN window or the full-size picture is open you stand still and the mouse wheel does not zoom the camera.
+- The destination window still opens as you walk up and closes as you walk away, beside the map, as before.
+- The windows now draw with the studio's shared gilt frame (the same as Njord, Fatty and Let It Grow); your `UIGoldColour`, `UITextScale` and `UIFontSizeDelta` still apply.
+
+### 🌍 Your language
+- **TortalPortal speaks your game language**: English, German, French, Spanish, Portuguese (Brazil), Russian, Polish, Chinese (Simplified), Korean and Japanese. The windows, messages, gate hover texts and the server's corpse-run and found-gate messages follow the language set in Valheim's own settings; biome names use the game's own words.
+- **The nine translations are machine translations** and have not yet been checked by a native speaker. Corrections are welcome.
+- **Fix a word, or add your language**: put a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/` (for example `German/fix.json` with `{ "tortal_ui_close": "Schließen" }`). `TEMPLATE-English.json` beside that folder lists every key in English. A broken file is skipped with a warning.
+- Portal names, owners and the setting names in the config file stay as they are.
+
 ## [1.6.6] — 2026-11-27
 
 *No floor change: `MinimumRequiredVersion` stays at **1.5.0**. The notice is shown by each player's own client; nothing on the wire changed.*

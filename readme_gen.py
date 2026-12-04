@@ -135,7 +135,8 @@ def ledger(forge):
     head = "| Dial | Default | Range | Side |\n|---|---|---|---|"
     out = [head] + [_row(by_key[k]) for k in HIGHLIGHTS]
 
-    numeric = [s for s in settings if _num(s["default"]) is not None and not _is_meta(s)]
+    # Window spots (7 - Windows, menus schema v2) are where a player left a window, not dials.
+    numeric = [s for s in settings if _num(s["default"]) is not None and not _is_meta(s) and s["section"] != "7 - Windows"]
     out += ["", "<details>", f"<summary>📜 <b>The whole ledger</b> — all {len(numeric)} numeric dials, by section</summary>", "", head]
     for s in sorted(numeric, key=lambda s: (s["section"], s["key"])):
         out.append(_row(s))

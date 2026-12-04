@@ -45,6 +45,12 @@ namespace TortalPortal
             // ConcealedPortals. Carried so the destination row can be marked as something that was discovered
             // rather than built.
             public bool Concealed;
+
+            // 1.7.0: who may use the portal (PortalAccess). Public unless the index's access block says otherwise,
+            // which it only does for the portals that carry a profile.
+            public PortalAccessProfile Access;
+            public int GuildId;
+            public string GuildName;
         }
 
         private const byte IndexFormatVersion = 1;
@@ -63,6 +69,10 @@ namespace TortalPortal
         // client on 1.3.1 reads the entries, reads the icon block it knows, and stops at what it believes is
         // the end. It never learns these bytes are there and keeps working unchanged.
         private const byte CreatorExtensionVersion = 1;
+
+        // 1.7.0: the access profiles ride in a third appended block, sparse like the icons. A 1.6.6 client would stop
+        // before it and see every portal as public - which is why 1.7.0 raises MinimumRequiredVersion.
+        private const byte AccessExtensionVersion = 1;
 
         // ServerSync gives us compression, fragmentation and - the part that matters here - a push to each
         // client as part of its login handshake, so someone joining a world full of portals has the whole
@@ -193,6 +203,8 @@ namespace TortalPortal
                 e.Rot = pkg.ReadQuaternion();
                 e.Locked = pkg.ReadBool();
                 e.Icon = "";
+                e.Access = PortalAccessProfile.Public;
+                e.GuildName = "";
                 into.Add(e);
             }
 
@@ -200,7 +212,7 @@ namespace TortalPortal
             // offset nobody knows, so the block after it is only safe to touch when the icon block was
             // consumed whole. Skipping the creator IDs costs the cap its long range until the next publish,
             // which recovers on its own; reading longs out of the middle of a string does not.
-            if (DecodeIconExtension(pkg, into)) DecodeCreatorExtension(pkg, into);
+            if (DecodeIconExtension(pkg, into) && DecodeCreatorExtension(pkg, into)) DecodeAccessExtension(pkg, into);
         }
 
         // Its own try/catch, and deliberately not the caller's: a destination list that arrived intact is worth
@@ -241,14 +253,14 @@ namespace TortalPortal
         // each beats paying for an index alongside each one. A zero means the ZDO records no creator - an
         // admin-spawned gate, or one older than the field - and is left at zero rather than guessed at, so a
         // reader can tell "nobody owns this" apart from "owned by whoever player zero is".
-        private static void DecodeCreatorExtension(ZPackage pkg, List<Entry> into)
+        private static bool DecodeCreatorExtension(ZPackage pkg, List<Entry> into)
         {
             try
             {
-                if (pkg.GetPos() >= pkg.Size()) return;
+                if (pkg.GetPos() >= pkg.Size()) return false;
 
                 byte ext = pkg.ReadByte();
-                if (ext != CreatorExtensionVersion) return;
+                if (ext != CreatorExtensionVersion) return false;
 
                 int count = pkg.ReadInt();
                 for (int i = 0; i < count; i++)
@@ -256,12 +268,47 @@ namespace TortalPortal
                     long id = pkg.ReadLong();
                     if (i < into.Count) into[i].CreatorId = id;
                 }
+                return true;
             }
             catch (Exception ex)
             {
                 Plugin.Log.LogWarning($"TortalPortal: the portal index's creator block could not be read - destinations are fine, but the per-player cap falls back to only the portals this client can see nearby. Reason: {ex}");
+                return false;
             }
         }
+
+        // 1.7.0: (index, profile, guild id, guild name) for only the portals that are not public. A block that cannot
+        // be read leaves every portal public on this client until the next publish, and says so.
+        private static void DecodeAccessExtension(ZPackage pkg, List<Entry> into)
+        {
+            try
+            {
+                if (pkg.GetPos() >= pkg.Size()) return;
+
+                byte ext = pkg.ReadByte();
+                if (ext != AccessExtensionVersion) return;
+
+                int count = pkg.ReadInt();
+                for (int i = 0; i < count; i++)
+                {
+                    int index = pkg.ReadInt();
+                    int profile = pkg.ReadInt();
+                    int guildId = pkg.ReadInt();
+                    string guildName = pkg.ReadString();
+                    if (index < 0 || index >= into.Count) continue;
+                    into[index].Access = profile >= 0 && profile <= 3 ? (PortalAccessProfile)profile : PortalAccessProfile.Public;
+                    into[index].GuildId = guildId;
+                    into[index].GuildName = guildName ?? "";
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"TortalPortal: the portal index's access block could not be read - every portal shows as public on this client until the next publish. Reason: {ex}");
+            }
+        }
+
+        /// <summary>May the local player use (travel to, leave by) this indexed portal? PortalAccess's rules.</summary>
+        public static bool LocalMay(Entry e) => e == null || PortalAccess.LocalMay(e.Access, e.CreatorId, e.GuildId);
 
         // ---- publishing (server only) ---------------------------------------------------------------------
 
@@ -347,6 +394,7 @@ namespace TortalPortal
 
             EncodeIconExtension(pkg, portals);
             EncodeCreatorExtension(pkg, portals);
+            EncodeAccessExtension(pkg, portals);
             return pkg.GetBase64();
         }
 
@@ -423,6 +471,26 @@ namespace TortalPortal
             pkg.Write(CreatorExtensionVersion);
             pkg.Write(portals.Count);
             foreach (ZDO zdo in portals) pkg.Write(zdo.GetLong(ZDOVars.s_creator));
+        }
+
+        // 1.7.0, written last: only the portals that are not public, so a world where nobody restricts a gate pays
+        // five bytes for the whole block.
+        private static void EncodeAccessExtension(ZPackage pkg, List<ZDO> portals)
+        {
+            var rows = new List<int>();
+            for (int i = 0; i < portals.Count; i++)
+                if (PortalAccess.Read(portals[i]) != PortalAccessProfile.Public) rows.Add(i);
+
+            pkg.Write(AccessExtensionVersion);
+            pkg.Write(rows.Count);
+            foreach (int i in rows)
+            {
+                ZDO zdo = portals[i];
+                pkg.Write(i);
+                pkg.Write((int)PortalAccess.Read(zdo));
+                pkg.Write(zdo.GetInt(PortalAccess.GuildIdKey, 0));
+                pkg.Write(zdo.GetString(PortalAccess.GuildNameKey) ?? "");
+            }
         }
     }
 }

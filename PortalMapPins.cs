@@ -123,6 +123,9 @@ namespace TortalPortal
 
                 foreach (PortalRegistry.Entry e in PortalRegistry.GetEntries())
                 {
+                    // 1.7.0: a portal this player may not use is not marked for them at all (PortalAccess).
+                    if (!PortalRegistry.LocalMay(e)) continue;
+
                     Sprite own = TortalPinIcon.GetByName(e.Icon);
                     Sprite sprite = own ?? fallbackSprite;
                     Minimap.PinType type = own != null ? Minimap.PinType.Icon4 : fallbackType;

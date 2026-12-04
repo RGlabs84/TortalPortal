@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System;
 using System.Reflection;
 using System.Text;
+using SharedUI;
 
 namespace TortalPortal
 {
@@ -41,6 +42,10 @@ namespace TortalPortal
             public bool Locked;
             public bool Fav;
             public string Icon;
+            public bool Concealed;
+            public bool IsSource;
+            public PortalAccessProfile Access;
+            public string GuildName;
             public DetailState Details;
             public Minimap.PinData MapPin;
         }
@@ -79,6 +84,11 @@ namespace TortalPortal
         // looking at the map", which is what every portal holds until somebody picks one.
         private string _configIcon = "";
 
+        // 1.7.0: who may use this portal (PortalAccess), staged like everything else until Save.
+        private PortalAccessProfile _configAccess;
+        private int _configGuildId;
+        private string _configGuildName = "";
+
         // The quick PIN modal: the small "PIN, Enter, gone" window that locked portals get when launched
         // from the favorites strip or a map marker, instead of hauling the full window out. While it is up
         // the map is closed and the keyboard is ours outright, like the configuration window.
@@ -86,6 +96,31 @@ namespace TortalPortal
         private string _pinModalInput = "";
         private bool _focusPinModalPending;
         private bool _pinReturnSlim;
+
+        // ---- menus schema v2 (1.7.0) -----------------------------------------------------------------------
+        // Every window is a real GUI.Window now (UI/TortalWindow.cs): dragged by any empty part, its spot kept in two
+        // local config entries ([7 - Windows]), clamped to the screen, scrolling rather than running off a short one.
+        // The destination window keeps both of its shapes (full list and favorites strip) in ONE window, so the strip
+        // opens where the list was left. The icon list follows the configuration window (rule 10). The full-size
+        // picture stays a full-screen view: it is sized to the screen, so there is nothing to drag or remember.
+        private readonly TortalWindow _destWin =
+            new TortalWindow("Destinations", () => Configuration.windowDestinationX, () => Configuration.windowDestinationY);
+        private readonly TortalWindow _pinWin =
+            new TortalWindow("PinPrompt", () => Configuration.windowPinX, () => Configuration.windowPinY);
+        private readonly TortalWindow _configWin =
+            new TortalWindow("Configure", () => Configuration.windowConfigX, () => Configuration.windowConfigY);
+        private readonly TortalWindow _iconWin = new TortalWindow("MapIcons", null, null);
+
+        // Rule 10b / 11: a window's callback runs AFTER the OnGUI that called GUI.Window has returned, and anything that
+        // changes which windows are open (teleport, close, the configuration window, the PIN window, the strip/list
+        // switch) would change the control list between a Layout and its Repaint. So the callbacks queue those, and the
+        // queue runs at the top of the next OnGUI, on whatever event that is (never Repaint-only).
+        private Action _queued;
+
+        private void Queue(Action action) => _queued += action;
+
+        // Rebuilt when the language changes under an open window, so a row never shows half one language.
+        private int _labelsRevision = -1;
 
         // IMGUI control names, so we can tell whether the player is typing into one of our fields rather
         // than steering their character. See InputFocusPatch.
@@ -112,8 +147,17 @@ namespace TortalPortal
         public static bool IsTextInputActive()
         {
             if (_fieldFocused) return true;
+            return IsModalOpen();
+        }
+
+        // The windows that close the map and own the player outright while up (rule 8): the configuration window, the
+        // PIN window and the full-size picture. The destination window is deliberately not one of them - it opens by
+        // itself as the player walks up, lives beside the large map (which already stops attacks, the hotbar, looking
+        // and the camera zoom), and closes by itself as the player walks away, so walking has to keep working.
+        public static bool IsModalOpen()
+        {
             return _instance != null && _instance._isVisible &&
-                   (_instance._isConfigMode || _instance._pinTarget != null);
+                   (_instance._isConfigMode || _instance._pinTarget != null || _instance._previewExpanded);
         }
 
         // "The mod needs the mouse." Either window, both modes - see InputFocusPatch.
@@ -136,6 +180,18 @@ namespace TortalPortal
             Vector2 gui = new Vector2(mouse.x, Screen.height - mouse.y);
             return SelectWindowRect().Contains(gui);
         }
+
+        // ---- for the in-game test and the patches ----------------------------------------------------------------
+        public static Rect DestinationWindowRect => _instance != null ? _instance._destWin.Rect : default;
+        public static Rect PinWindowRect => _instance != null ? _instance._pinWin.Rect : default;
+        public static Rect ConfigWindowRect => _instance != null ? _instance._configWin.Rect : default;
+        public static Rect IconWindowRect => _instance != null ? _instance._iconWin.Rect : default;
+        public static bool IsPinPromptVisible() => _instance != null && _instance._isVisible && _instance._pinTarget != null;
+        public static bool IsAlbumVisible() => _instance != null && _instance._isVisible && _instance._previewExpanded;
+        public static bool IsSlim() => _instance != null && _instance._slim;
+
+        // Frame on which Esc closed one of our windows: the pause menu must not open on that same key press (rule 8b).
+        public static int ClosedByEscFrame = -1;
 
         // The destination picker specifically - the mode where map clicks can mean "go there".
         public static bool IsSelectUIVisible()
@@ -235,18 +291,26 @@ namespace TortalPortal
             e.Details = DetailState.Pending;
             _detailFetch = StartCoroutine(ResolveDetails(e));
 
+            // Rule 10: one window at a time - the destination window gives way to this one.
+            _destWin.Closing();
+            _pinWin.Open(PinWindowWidth(), GiltFrameTheme.S(300f), null, TortalText.L("tortal_pin_title"));
+
             // A modal over a live map reads as part of the map; over nothing it reads as a question.
             if (Minimap.instance != null) Minimap.instance.SetMapMode(Minimap.MapMode.None);
         }
 
+        private static float PinWindowWidth() => Mathf.Min(Screen.width - 40f, GiltFrameTheme.S(440f));
+
         // Cancel path: back to exactly where the player was - map up, same window shape.
         private void ClosePinModal()
         {
+            _pinWin.Closing();
             _pinTarget = null;
             _pinModalInput = "";
             _releaseFocus = true;
             _slim = _pinReturnSlim;
             if (Minimap.instance != null) Minimap.instance.SetMapMode(Minimap.MapMode.Large);
+            _destWin.Open(DestinationWidth(), DestinationDesignHeight(), DestinationDefaultSpot);
         }
 
         private void SubmitPinModal()
@@ -256,17 +320,18 @@ namespace TortalPortal
 
             if (e.Details == DetailState.Pending)
             {
-                Player.m_localPlayer.Message(MessageHud.MessageType.Center, "Still reading that portal...");
+                Player.m_localPlayer.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_still_reading"));
                 return;
             }
             if (e.Details == DetailState.Unavailable)
             {
-                Player.m_localPlayer.Message(MessageHud.MessageType.Center, "That portal could not be reached.");
+                Player.m_localPlayer.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_unreachable"));
                 return;
             }
 
             if (_pinModalInput == e.Pin)
             {
+                _pinWin.Closing();
                 _pinTarget = null;
                 _pinModalInput = "";
                 ExecuteTeleport(e);
@@ -275,65 +340,75 @@ namespace TortalPortal
             {
                 // Stay up for another try - the wrong guess is announced, the field is cleared, and the
                 // focus never left it.
-                Player.m_localPlayer.Message(MessageHud.MessageType.Center, "Wrong PIN!");
+                Player.m_localPlayer.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_wrong_pin"));
                 _pinModalInput = "";
             }
         }
 
         private void DrawPinModal()
         {
-            // Enter submits from anywhere in the modal. Read BEFORE the field is drawn, because a focused
-            // IMGUI field swallows the KeyDown once it has seen it.
-            Event ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown &&
-                (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter))
+            PortalEntry target = _pinTarget;
+            if (_focusPinModalPending) _pinWin.Focus();
+
+            _pinWin.Draw(TortalText.L("tortal_pin_title"), PinWindowWidth(), GiltFrameTheme.S(300f),
+                minBodyHeight: GiltFrameTheme.S(24f) + 10f + GiltFrameTheme.S(30f) + 8f + GiltFrameTheme.S(40f),
+                body: r =>
+                {
+                    // Enter submits from anywhere in the window. Read BEFORE the field is drawn, because a focused
+                    // IMGUI field swallows the KeyDown once it has seen it. Queued: a right PIN closes the window.
+                    Event ev = Event.current;
+                    if (ev != null && ev.type == EventType.KeyDown &&
+                        (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter))
+                    {
+                        ev.Use();
+                        Queue(SubmitPinModal);
+                    }
+
+                    float y = r.y;
+                    float lineH = GiltFrameTheme.S(24f);
+                    float fieldH = GiltFrameTheme.S(30f);
+
+                    GUI.Label(new Rect(r.x, y, r.width, lineH), target.Tag, GiltFrameTheme.SubTitle);
+                    y += lineH + 10f;
+
+                    GUI.SetNextControlName(PinModalFieldName);
+                    _pinModalInput = GUI.PasswordField(new Rect(r.x, y, r.width, fieldH), _pinModalInput, '*', 10, GiltFrameTheme.Field);
+                    y += fieldH + 8f;
+
+                    if (_focusPinModalPending)
+                    {
+                        _focusPinModalPending = false;
+                        GUI.FocusControl(PinModalFieldName);
+                    }
+
+                    // The status line: word-wrapped, so a long translation stays inside (rule 13).
+                    string status = target.Details == DetailState.Pending ? TortalText.L("tortal_pin_reading") : TortalText.L("tortal_pin_hint");
+                    GUI.Label(new Rect(r.x, y, r.width, Mathf.Max(lineH, r.yMax - y)), status, WrapNote);
+                },
+                buttons: r =>
+                {
+                    Rect unlock = new Rect(r.x, r.y, r.width * 0.5f - 8f, r.height);
+                    Rect cancel = new Rect(unlock.xMax + 16f, r.y, unlock.width, r.height);
+
+                    if (GUI.Button(unlock, new GUIContent(TortalText.L("tortal_pin_unlock"), TortalText.L("tortal_pin_unlock_tip")), GiltFrameTheme.Primary))
+                        Queue(SubmitPinModal);
+                    if (GUI.Button(cancel, new GUIContent(TortalText.L("tortal_ui_cancel"), TortalText.L("tortal_pin_cancel_tip")), GiltFrameTheme.Primary))
+                        Queue(ClosePinModal);
+                },
+                buttonRowHeight: GiltFrameTheme.S(40f),
+                footer: TortalText.L("tortal_ui_footer"));
+        }
+
+        // Notes and status lines that must wrap rather than run past the frame in a long language (rule 13).
+        private static GUIStyle _wrapNote;
+        private static GUIStyle WrapNote
+        {
+            get
             {
-                ev.Use();
-                SubmitPinModal();
-                if (_pinTarget == null) return; // correct PIN: the window is gone, stop drawing it
+                if (_wrapNote == null || _wrapNote.font != GiltFrameTheme.Note.font || _wrapNote.fontSize != GiltFrameTheme.Note.fontSize)
+                    _wrapNote = new GUIStyle(GiltFrameTheme.Note) { wordWrap = true };
+                return _wrapNote;
             }
-
-            float w = Mathf.Min(Screen.width - 80f, TortalUITheme.S(440f));
-            float h = Mathf.Min(Screen.height - 80f, TortalUITheme.S(300f));
-            Rect win = new Rect(Mathf.Round((Screen.width - w) * 0.5f), Mathf.Round((Screen.height - h) * 0.5f), w, h);
-
-            TortalUITheme.DrawWindow(win, "PIN Required");
-
-            Rect body = TortalUITheme.Body(win);
-            float y = body.y;
-            float lineH = TortalUITheme.S(24f);
-            float fieldH = TortalUITheme.S(30f);
-
-            GUI.Label(new Rect(body.x, y, body.width, lineH), _pinTarget.Tag, TortalUITheme.SubTitle);
-            y += lineH + 10f;
-
-            GUI.SetNextControlName(PinModalFieldName);
-            _pinModalInput = GUI.PasswordField(new Rect(body.x, y, body.width, fieldH), _pinModalInput, '*', 10, TortalUITheme.Field);
-
-            if (_focusPinModalPending)
-            {
-                _focusPinModalPending = false;
-                GUI.FocusControl(PinModalFieldName);
-            }
-
-            float btnH = TortalUITheme.S(40f);
-            Rect unlock = new Rect(body.x, body.yMax - btnH, body.width * 0.5f - 8f, btnH);
-            Rect cancel = new Rect(unlock.xMax + 16f, unlock.y, unlock.width, unlock.height);
-
-            if (GUI.Button(unlock, "Unlock", TortalUITheme.Primary))
-            {
-                SubmitPinModal();
-                if (_pinTarget == null) return;
-            }
-            if (GUI.Button(cancel, "Cancel", TortalUITheme.Primary))
-            {
-                ClosePinModal();
-                return;
-            }
-
-            GUI.Label(TortalUITheme.FooterLine(win),
-                      _pinTarget.Details == DetailState.Pending ? "reading the portal..." : "Enter unlocks  ·  Esc cancels",
-                      TortalUITheme.Footer);
         }
 
         public static void Init()
@@ -358,6 +433,18 @@ namespace TortalPortal
             Configuration.LogDebug("PortalUIManager.ShowUI called.");
             if (_instance == null) Init();
 
+            // 1.7.0: a portal this player may not use cannot be left by either (PortalAccess). Say why, once per
+            // walk-up (the auto-open asks once per approach), instead of opening the window.
+            if (sourcePortal != null && !PortalAccess.LocalMayUse(sourcePortal))
+            {
+                ZNetView snv = sourcePortal.GetComponent<ZNetView>();
+                string what = snv != null && snv.IsValid() ? PortalAccess.Describe(snv.GetZDO()) : "";
+                Configuration.LogDebug($"Portal is restricted to this player ({what}); not opening the window.");
+                if (Player.m_localPlayer != null)
+                    Player.m_localPlayer.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_restricted", what));
+                return;
+            }
+
             CurrentSourcePortal = sourcePortal;
             _instance._isConfigMode = false;
             _instance._isVisible = true;
@@ -381,6 +468,12 @@ namespace TortalPortal
                 Configuration.LogDebug("Opening Large Minimap.");
                 Minimap.instance.SetMapMode(Minimap.MapMode.Large);
             }
+
+            // Rule 10: one window at a time. Reached from the configuration window's Save/Cancel too.
+            _instance._pinWin.Closing();
+            _instance._configWin.Closing();
+            _instance._iconWin.Closing();
+            _instance._destWin.Open(DestinationWidth(), DestinationDesignHeight(), DestinationDefaultSpot);
 
             _instance.AddMapPins();
         }
@@ -427,8 +520,16 @@ namespace TortalPortal
             _instance._configHasPin = !string.IsNullOrEmpty(_instance._configPin);
             _instance._configIcon = zdo.GetString(TortalPinIcon.ZdoKey) ?? "";
             _instance._configFavorite = Favorites.IsFavorite(zdo.GetPosition());
+            _instance._configAccess = PortalAccess.Read(zdo);
+            _instance._configGuildId = zdo.GetInt(PortalAccess.GuildIdKey, 0);
+            _instance._configGuildName = zdo.GetString(PortalAccess.GuildNameKey) ?? "";
             _instance._iconPulloutOpen = false;
             _instance._iconScroll = Vector2.zero;
+
+            // Rule 10: one window at a time.
+            _instance._destWin.Closing();
+            _instance._pinWin.Closing();
+            _instance._configWin.Open(ConfigWindowWidth(), GiltFrameTheme.S(560f), null, TortalText.L("tortal_cfg_title"));
 
             if (Minimap.instance != null) Minimap.instance.SetMapMode(Minimap.MapMode.None);
         }
@@ -438,6 +539,13 @@ namespace TortalPortal
             Configuration.LogDebug("PortalUIManager.HideUI called.");
             if (_instance != null)
             {
+                // Rule 3: a spot dragged but not yet written is kept as the window goes.
+                _instance._destWin.Closing();
+                _instance._pinWin.Closing();
+                _instance._configWin.Closing();
+                _instance._iconWin.Closing();
+                _instance._queued = null;
+
                 _instance._isVisible = false;
                 _instance._isConfigMode = false;
                 _instance._iconPulloutOpen = false;
@@ -499,10 +607,11 @@ namespace TortalPortal
 
             foreach (PortalRegistry.Entry src in PortalRegistry.GetEntries())
             {
+                // Portal names and owners are the players' own words: never translated. Only the stand-ins are.
                 string tag = Sanitise(src.Tag);
-                if (string.IsNullOrEmpty(tag)) tag = "Unnamed portal";
+                if (string.IsNullOrEmpty(tag)) tag = TortalText.L("tortal_ui_unnamed");
                 string creator = Sanitise(src.Creator);
-                if (string.IsNullOrEmpty(creator)) creator = "Unknown";
+                if (string.IsNullOrEmpty(creator)) creator = TortalText.L("tortal_ui_unknown");
 
                 Vector3 pos = src.Pos;
 
@@ -517,17 +626,17 @@ namespace TortalPortal
                     Distance = Vector3.Distance(origin, pos),
                     Locked = src.Locked,
                     Fav = Favorites.IsFavorite(pos),
-                    Icon = src.Icon
+                    Icon = src.Icon,
+                    Concealed = src.Concealed,
+                    Access = src.Access,
+                    GuildName = src.GuildName ?? ""
                 };
 
+                // 1.7.0: a portal this player may not use is not a destination for them, nor a marker (PortalAccess).
+                if (src.Id != sourceId && !PortalRegistry.LocalMay(src)) continue;
+
                 e.SearchKey = tag.ToLowerInvariant();
-                // [FOUND] on a concealed gate: it reached this list through the player's own discovery rather
-                // than the server's index, and that is worth saying on the row - it is the one destination
-                // nobody else on the server can necessarily see.
-                e.Label = $"<b>{tag}</b>{(e.Locked ? $"   <color={TortalUITheme.HexLocked}>[LOCKED]</color>" : "")}" +
-                          (src.Concealed ? $"   <color={TortalUITheme.HexMuted}>[FOUND]</color>" : "") +
-                          $"\n<size=11><color={TortalUITheme.HexMuted}>{PrettyBiome(e.Biome)}   ·   " +
-                          $"{Mathf.RoundToInt(e.Distance)}m   ·   {creator}</color></size>";
+                e.Label = BuildLabel(e);
 
                 // The gate you are standing at is deliberately not a destination - you cannot travel to where
                 // you already are - but it still belongs ON THE MAP. Leaving it off meant the one portal you
@@ -535,7 +644,8 @@ namespace TortalPortal
                 // the icon not working. Held aside rather than listed, so it is drawn and never selectable.
                 if (src.Id == sourceId)
                 {
-                    e.Tag = $"{tag}  (here)";
+                    e.IsSource = true;
+                    e.Tag = TortalText.L("tortal_ui_here", tag);
                     // Read straight off the portal in front of us rather than out of the index, so an icon
                     // set moments ago shows immediately instead of waiting on the server's next publish.
                     e.Icon = LiveIconOf(CurrentSourcePortal) ?? src.Icon;
@@ -547,7 +657,63 @@ namespace TortalPortal
             }
 
             SortEntries();
+            _labelsRevision = TortalText.Revision;
         }
+
+        // [FOUND] on a concealed gate: it reached this list through the player's own discovery rather than the server's
+        // index, and that is worth saying on the row - it is the one destination nobody else on the server can
+        // necessarily see. The bracketed words and the second line are the player's language; the name is not.
+        private static string BuildLabel(PortalEntry e)
+        {
+            return $"<b>{e.Tag}</b>{(e.Locked ? $"   <color={GiltFrameTheme.HexLocked}>[{TortalText.L("tortal_ui_tag_locked")}]</color>" : "")}" +
+                   (e.Concealed ? $"   <color={GiltFrameTheme.HexMuted}>[{TortalText.L("tortal_ui_tag_found")}]</color>" : "") +
+                   $"\n<size={RowSubSize()}><color={GiltFrameTheme.HexMuted}>{TortalText.Biome(e.Biome)}   ·   " +
+                   $"{TortalText.L("tortal_ui_distance_m", Mathf.RoundToInt(e.Distance))}   ·   {e.Creator}</color></size>";
+        }
+
+        // The row's second line, a little under the row's own size whatever UIFontSizeDelta says.
+        private static int RowSubSize() => Mathf.Max(11, (GiltFrameTheme.Row != null ? GiltFrameTheme.Row.fontSize : 14) - 4);
+
+        // The language or the text size changed under an open window (or the rows were built before the theme existed,
+        // as they are on the first open): rebuild the rows' text, nothing else.
+        private int _labelsFont = -1;
+
+        private void RelabelIfStale()
+        {
+            int font = GiltFrameTheme.Row != null ? GiltFrameTheme.Row.fontSize : -1;
+            if (_labelsRevision == TortalText.Revision && _labelsFont == font) return;
+            _labelsRevision = TortalText.Revision;
+            _labelsFont = font;
+            foreach (PortalEntry e in _entries) e.Label = BuildLabel(e);
+        }
+
+        // Heights measured from the live font, never under the design size: a two-line row (name, then biome, distance,
+        // owner) and the top row's buttons and field. Fixed design heights clipped the text at the default
+        // UIFontSizeDelta of +6 (1.7.0 in-game test screenshots).
+        private static int _rowHeightFont = -1;
+        private static float _rowHeight, _topRowHeight;
+
+        private static void MeasureRows()
+        {
+            int font = GiltFrameTheme.Row != null ? GiltFrameTheme.Row.fontSize : -1;
+            if (font == _rowHeightFont) return;
+            _rowHeightFont = font;
+            _rowHeight = GiltFrameTheme.S(44f);
+            _topRowHeight = GiltFrameTheme.S(26f);
+            if (GiltFrameTheme.Row != null)
+            {
+                var sample = new GUIContent($"<b>Ág</b>\n<size={RowSubSize()}>Ág</size>");
+                _rowHeight = Mathf.Max(_rowHeight, Mathf.Ceil(GiltFrameTheme.Row.CalcHeight(sample, 400f)) + 4f);
+            }
+            if (GiltFrameTheme.Button != null)
+                _topRowHeight = Mathf.Max(_topRowHeight, Mathf.Ceil(GiltFrameTheme.Button.CalcSize(new GUIContent("Ág")).y));
+            if (GiltFrameTheme.Field != null)
+                _topRowHeight = Mathf.Max(_topRowHeight, Mathf.Ceil(GiltFrameTheme.Field.CalcSize(new GUIContent("Ág")).y));
+        }
+
+        internal static float RowHeight() { MeasureRows(); return _rowHeight; }
+
+        internal static float TopRowH() { MeasureRows(); return _topRowHeight; }
 
         // The icon currently written on a portal's own ZDO, or null when it cannot be read. Only used for
         // the portal being stood at, which is the one case where this client has the ZDO to hand.
@@ -583,22 +749,22 @@ namespace TortalPortal
             return s.Replace('<', '(').Replace('>', ')');
         }
 
-        private static string PrettyBiome(Heightmap.Biome biome)
-        {
-            string s = biome.ToString();
-            StringBuilder sb = new StringBuilder(s.Length + 4);
-            for (int i = 0; i < s.Length; i++)
-            {
-                if (i > 0 && char.IsUpper(s[i])) sb.Append(' ');
-                sb.Append(s[i]);
-            }
-            return sb.ToString();
-        }
+        // Biome names: TortalText.Biome (the game's own word in the player's language since 1.7.0).
 
         // ---- drawing ---------------------------------------------------------------------------------------
 
         private void OnGUI()
         {
+            // Rules 10b and 11: whatever a window's controls asked for last pass happens now, before anything is drawn,
+            // on whatever event this is.
+            if (_queued != null)
+            {
+                Action run = _queued;
+                _queued = null;
+                try { run(); }
+                catch (Exception ex) { Plugin.Log.LogError($"TortalPortal: a window action failed (non-fatal). Reason: {ex}"); }
+            }
+
             if (_releaseFocus)
             {
                 _releaseFocus = false;
@@ -620,29 +786,22 @@ namespace TortalPortal
                 return;
             }
 
-            TortalUITheme.EnsureBuilt();
+            EnsureTheme();
+            RelabelIfStale();
 
-            // Escape: the PIN modal cancels outright, otherwise it backs out of a field without closing the
-            // window, so there is always a way to hand the keyboard back that is not "click somewhere
-            // harmless" - and the lightbox closes, since a click-anywhere overlay should also be Esc-able.
-            if (Event.current != null && Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
+            // Esc closes (rule 6), one thing at a time: the PIN window goes back to the map, the configuration window
+            // cancels, the full-size picture goes back to the list, and the destination window closes. The pause menu
+            // does not open on the same press (WindowInputPatch, rule 8b).
+            Event cur = Event.current;
+            if (cur != null && cur.type == EventType.KeyDown && cur.keyCode == KeyCode.Escape)
             {
-                if (_pinTarget != null)
-                {
-                    Event.current.Use();
-                    ClosePinModal();
-                    return;
-                }
-                if (_previewExpanded)
-                {
-                    Event.current.Use();
-                    _previewExpanded = false;
-                }
-                else if (_fieldFocused)
-                {
-                    _releaseFocus = true;
-                    Event.current.Use();
-                }
+                cur.Use();
+                ClosedByEscFrame = Time.frameCount;
+                if (_pinTarget != null) ClosePinModal();
+                else if (_isConfigMode) CloseConfig();
+                else if (_previewExpanded) { _previewExpanded = false; _releaseFocus = true; }
+                else HideUI();
+                return;
             }
 
             // Auto-close if the map is closed, but only while picking a destination - the config window and
@@ -657,13 +816,12 @@ namespace TortalPortal
             if (_pinTarget != null) DrawPinModal();
             else if (_isConfigMode) DrawConfigUI();
             else if (_previewExpanded && _selected != null) DrawExpandedPreview();
-            else if (_slim) DrawSlimUI();
-            else DrawSelectUI();
+            else DrawDestinationWindow();
 
             // Whichever of our fields currently holds the keyboard, if any. While one does, this mod holds
             // the keyboard outright and Valheim's own Use key is suppressed with it - so anything that used
             // to be reached by pressing E at an open window needs its own on-screen control instead; see the
-            // "Name & PIN" button in DrawSelectUI. With FocusSearchOnOpen off (the default) nothing is
+            // "Configure" button. With FocusSearchOnOpen off (the default) nothing is
             // focused until the player clicks a field, so walking about with the window up steers the player.
             string focused = GUI.GetNameOfFocusedControl();
             _fieldFocused = focused == SearchFieldName || focused == PinFieldName ||
@@ -671,43 +829,153 @@ namespace TortalPortal
                             focused == PinModalFieldName;
         }
 
-        // Shared so the map-centring maths and the map-input blocking know exactly how much of the screen
-        // the window is covering, rather than guessing at it. Three shapes: the slim favorites strip, the
-        // full window, and the full window without its picture column when previews are off.
-        private static Rect SelectWindowRect()
+        // Rules 9 and 12, checked every frame rather than only when something draws: a vanilla menu that takes the
+        // cursor (inventory, pause menu) closes every window of ours at once, and so does losing what the window is
+        // about - the portal destroyed or unloaded, the player dead or in a cutscene. Walking out of reach is the
+        // portal's own update (PortalBehaviorPatch). The large map belongs to the destination window (it opens it),
+        // so only the windows that closed the map treat it as a vanilla menu.
+        private void Update()
         {
-            bool slim = _instance != null && _instance._slim;
-            float wDesign = slim ? 380f : (Configuration.showPreviews != null && !Configuration.showPreviews.Value ? 640f : 860f);
-            float hDesign = slim ? 560f : 660f;
-
-            // Grows with the text scale, but never off the screen.
-            float w = Mathf.Min(Screen.width - 120f, TortalUITheme.S(wDesign));
-            float h = Mathf.Min(Screen.height - 80f, TortalUITheme.S(hDesign));
-            // Pinned left so the large map, which we opened, stays readable on the right.
-            float x = Mathf.Max(20f, Mathf.Min(52f, Screen.width - w - 20f));
-            return new Rect(x, Mathf.Round((Screen.height - h) * 0.5f), w, h);
+            if (!_isVisible) return;
+            try
+            {
+                Player p = Player.m_localPlayer;
+                // Minimap.IsOpen() stays true for two frames after the large map closes, and these two windows close
+                // the map themselves as they open: read the map's mode as it is now (found by the 1.7.0 in-game test).
+                bool vanillaMenu = InventoryGui.IsVisible() || Menu.IsActive() ||
+                                   ((_isConfigMode || _pinTarget != null) &&
+                                    Minimap.instance != null && Minimap.instance.m_mode == Minimap.MapMode.Large);
+                bool targetGone = CurrentSourcePortal == null || p == null || p.IsDead() || p.InCutscene();
+                if (vanillaMenu || targetGone)
+                {
+                    Configuration.LogDebug(vanillaMenu ? "A vanilla menu opened; closing the portal window." : "The portal or the player is gone; closing the portal window.");
+                    HideUI();
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"TortalPortal: the window's close check failed (non-fatal): {ex.Message}");
+            }
         }
 
-        private void DrawSelectUI()
+        private static void EnsureTheme()
         {
-            Rect win = SelectWindowRect();
+            Color gold = Configuration.uiGoldColour != null ? Configuration.uiGoldColour.Value : new Color(0.80f, 0.62f, 0.26f, 1f);
+            float scale = Configuration.uiTextScale != null ? Configuration.uiTextScale.Value : 1f;
+            int delta = Configuration.uiFontSizeDelta != null ? Configuration.uiFontSizeDelta.Value : 0;
+            GiltFrameTheme.EnsureBuilt(gold, scale, delta);
+        }
 
-            TortalUITheme.DrawWindow(win, "Total Portal Control");
+        // ---- the destination window's shape ------------------------------------------------------------------------
 
-            Rect body = TortalUITheme.Body(win);
+        // Three shapes: the slim favorites strip, the full window, and the full window without its picture column when
+        // previews are off. Grows with the text scale, never wider or taller than the screen.
+        private static float DestinationWidth()
+        {
+            bool slim = _instance != null && _instance._slim;
+            if (slim) return SlimWidth();
+            float wDesign = Configuration.showPreviews != null && !Configuration.showPreviews.Value ? 640f : 860f;
+            return Mathf.Min(Screen.width, GiltFrameTheme.S(wDesign));
+        }
+
+        // Rule 13: the strip widens past its design width when its header ("Click to travel") is longer in this language.
+        internal static float SlimWidth()
+        {
+            float w = GiltFrameTheme.S(380f);
+            if (GiltFrameTheme.Header != null)
+            {
+                float need = GiltFrameTheme.Header.CalcSize(new GUIContent(TortalText.L("tortal_ui_click_to_travel"))).x +
+                             GiltFrameTheme.S(34f) + 8f + 2f * (GiltFrameTheme.Band + GiltFrameTheme.Pad) + 4f;
+                w = Mathf.Max(w, Mathf.Ceil(need));
+            }
+            // ...and its footer ("Esc closes · drag by any empty part to move"), which ran past both edges of the
+            // 380-wide strip at the default text size (1.7.0 in-game test screenshot).
+            if (GiltFrameTheme.Footer != null)
+            {
+                float need = GiltFrameTheme.Footer.CalcSize(new GUIContent(TortalText.L("tortal_ui_footer"))).x +
+                             2f * (GiltFrameTheme.Band + GiltFrameTheme.Pad) + 8f;
+                w = Mathf.Max(w, Mathf.Ceil(need));
+            }
+            return Mathf.Min(Screen.width, w);
+        }
+
+        private static float DestinationDesignHeight()
+        {
+            bool slim = _instance != null && _instance._slim;
+            return GiltFrameTheme.S(slim ? 560f : 680f);
+        }
+
+        // -1 in the config: pinned left so the large map, which we opened, stays readable on the right.
+        private static Vector2 DestinationDefaultSpot(float w, float h)
+        {
+            float x = Mathf.Max(20f, Mathf.Min(52f, Screen.width - w - 20f));
+            return new Vector2(x, Mathf.Round((Screen.height - h) * 0.5f));
+        }
+
+        // Shared so the map-centring maths and the map-input blocking know exactly how much of the screen the window is
+        // covering, rather than guessing at it. The live rect once the window has been drawn (it can be dragged now),
+        // the default spot before that.
+        private static Rect SelectWindowRect()
+        {
+            if (_instance != null && _instance._destWin.OnScreen) return _instance._destWin.Rect;
+
+            float w = DestinationWidth();
+            float h = Mathf.Min(DestinationDesignHeight(), Mathf.Max(200f, Screen.height));
+            Vector2 spot = DestinationDefaultSpot(w, h);
+            return new Rect(spot.x, spot.y, w, h);
+        }
+
+        private void DrawDestinationWindow()
+        {
+            bool slim = _slim;
+            float rowH = TopRowH();
+
+            // The height the full layout needs: the search row, then the taller of a short list and the details column.
+            float minBody;
+            if (slim) minBody = rowH + 10f + RowHeight() * 2f + 8f;
+            else
+            {
+                float bodyW = DestinationWidth() - 2f * (GiltFrameTheme.Band + GiltFrameTheme.Pad);
+                float rightW = bodyW - Mathf.Round(bodyW * 0.54f) - 20f;
+                minBody = rowH + 12f + Mathf.Max(GiltFrameTheme.S(150f), DetailsHeight(rightW));
+            }
+
+            if (_focusSearchPending) _destWin.Focus();
+
+            _destWin.Draw(TortalText.L(slim ? "tortal_ui_favorites_title" : "tortal_ui_title"),
+                          DestinationWidth(), DestinationDesignHeight(), minBody,
+                          body: r => { if (slim) DrawSlimBody(r); else DrawSelectBody(r); },
+                          buttons: DrawCloseRow,
+                          buttonRowHeight: GiltFrameTheme.S(34f),
+                          footer: TortalText.L("tortal_ui_footer"));
+        }
+
+        // Rule 6: the Close button at the bottom of the window, right-aligned, wide enough for the longest language.
+        private void DrawCloseRow(Rect r)
+        {
+            string label = TortalText.L("tortal_ui_close");
+            float w = TortalWindow.FitWidth(label, GiltFrameTheme.Button, GiltFrameTheme.S(110f));
+            if (GUI.Button(new Rect(r.xMax - w, r.y, w, r.height), new GUIContent(label, TortalText.L("tortal_ui_close_tip")), GiltFrameTheme.Button))
+                Queue(HideUI);
+        }
+
+        private void DrawSelectBody(Rect body)
+        {
             const float gap = 20f;
             float leftW = Mathf.Round(body.width * 0.54f);
             Rect left = new Rect(body.x, body.y, leftW, body.height);
             Rect right = new Rect(left.xMax + gap, body.y, body.width - leftW - gap, body.height);
 
-            // Search row, with the close button parked at the far right of it.
-            float rowH = TortalUITheme.S(26f);
-            float labelW = TortalUITheme.S(54f);
+            // The search row, with the window's own buttons parked at the far right of it.
+            float rowH = TopRowH();
+            string searchLabel = TortalText.L("tortal_ui_search");
+            float labelW = TortalWindow.FitWidth(searchLabel, GiltFrameTheme.Header, GiltFrameTheme.S(54f)) - 12f;
             Rect search = new Rect(left.x, left.y, left.width, rowH);
-            GUI.Label(new Rect(search.x, search.y, labelW, search.height), "Search", TortalUITheme.Header);
+            GUI.Label(new Rect(search.x, search.y, labelW, search.height),
+                      new GUIContent(searchLabel, TortalText.L("tortal_ui_search_tip")), GiltFrameTheme.Header);
             GUI.SetNextControlName(SearchFieldName);
-            _searchFilter = GUI.TextField(new Rect(search.x + labelW + 4f, search.y, search.width - labelW - 4f, search.height),
-                                          _searchFilter, 32, TortalUITheme.Field);
+            _searchFilter = GUI.TextField(new Rect(search.x + labelW + 4f, search.y, Mathf.Max(40f, search.width - labelW - 4f), search.height),
+                                          _searchFilter, 32, GiltFrameTheme.Field);
 
             // Has to happen after the control exists, so it cannot be done in ShowUI.
             if (_focusSearchPending)
@@ -716,9 +984,7 @@ namespace TortalPortal
                 GUI.FocusControl(SearchFieldName);
             }
 
-            float closeW = TortalUITheme.S(92f);
-            Rect closeRect = new Rect(right.xMax - closeW, search.y, closeW, rowH);
-            float buttonEdge = closeRect.x;
+            float buttonEdge = right.xMax;
 
             // The way in to this portal's own name and PIN, and the only one that works whatever the keyboard
             // is doing. Pressing E is unreliable by nature here: the moment any of our fields holds focus,
@@ -729,109 +995,84 @@ namespace TortalPortal
             if (SecurityPatch.CanConfigure(CurrentSourcePortal))
             {
                 // "Name & PIN" until 1.3.0, which added the map-icon grid to the same window and left the
-                // label describing two of its three jobs - so the way to set an icon was a button that never
-                // mentioned icons. Named for the window it opens instead, which cannot go stale again.
-                float editW = TortalUITheme.S(128f);
-                buttonEdge = closeRect.x - editW - 8f;
-                if (GUI.Button(new Rect(buttonEdge, search.y, editW, rowH), "Configure", TortalUITheme.Button))
+                // label describing two of its three jobs. Named for the window it opens instead.
+                string configure = TortalText.L("tortal_ui_configure");
+                float editW = TortalWindow.FitWidth(configure, GiltFrameTheme.Button, GiltFrameTheme.S(128f));
+                buttonEdge -= editW;
+                if (GUI.Button(new Rect(buttonEdge, search.y, editW, rowH),
+                               new GUIContent(configure, TortalText.L("tortal_ui_configure_tip")), GiltFrameTheme.Button))
                 {
-                    ShowConfigUI(CurrentSourcePortal);
-                    return;
+                    TeleportWorld here = CurrentSourcePortal;
+                    Queue(() => ShowConfigUI(here));
                 }
+                buttonEdge -= 8f;
             }
 
             // Back down to the favorites strip. Shown whenever there is a favorite to land on - collapsing
             // into an empty strip would just be a smaller window with nothing in it.
             if (_entries.Exists(e => e.Fav))
             {
-                float favW = TortalUITheme.S(34f);
-                if (GUI.Button(new Rect(buttonEdge - favW - 8f, search.y, favW, rowH), "«", TortalUITheme.Button))
+                float favW = GiltFrameTheme.S(34f);
+                if (GUI.Button(new Rect(buttonEdge - favW, search.y, favW, rowH),
+                               new GUIContent("«", TortalText.L("tortal_ui_collapse_tip")), GiltFrameTheme.Button))
                 {
-                    _slim = true;
-                    _releaseFocus = true;
-                    return;
+                    Queue(() => { _slim = true; _releaseFocus = true; });
                 }
             }
 
-            if (GUI.Button(closeRect, "Close", TortalUITheme.Button))
-            {
-                HideUI();
-                return;
-            }
-
             Rect listRect = new Rect(left.x, search.yMax + 12f, left.width, left.height - search.height - 12f);
-            TortalUITheme.DrawInset(listRect);
+            GiltFrameTheme.DrawInset(listRect);
             DrawPortalList(listRect);
 
             Rect detail = new Rect(right.x, search.yMax + 12f, right.width, right.height - search.height - 12f);
             DrawDetails(detail);
-
-            GUI.Label(TortalUITheme.FooterLine(win),
-                      "Type to filter  ·  click a map marker to select, click it again to travel  ·  the heart stars a favorite  ·  Esc frees the keyboard",
-                      TortalUITheme.Footer);
         }
 
         // The quick launcher: a slender strip of nothing but favorites, one click to travel. Everything else
         // - search, details, previews, PINs - lives behind the expand arrow in the full window.
-        private void DrawSlimUI()
+        private void DrawSlimBody(Rect body)
         {
-            Rect win = SelectWindowRect();
-            TortalUITheme.DrawWindow(win, "Favorites");
+            float rowH = TopRowH();
 
-            Rect body = TortalUITheme.Body(win);
-            float rowH = TortalUITheme.S(26f);
-
-            // Expand arrow and close, mirroring the full window's top-right controls.
-            float closeW = TortalUITheme.S(78f);
-            float arrowW = TortalUITheme.S(34f);
-            if (GUI.Button(new Rect(body.xMax - closeW, body.y, closeW, rowH), "Close", TortalUITheme.Button))
+            float arrowW = GiltFrameTheme.S(34f);
+            if (GUI.Button(new Rect(body.xMax - arrowW, body.y, arrowW, rowH),
+                           new GUIContent("»", TortalText.L("tortal_ui_expand_tip")), GiltFrameTheme.Button))
             {
-                HideUI();
-                return;
+                Queue(() => { _slim = false; _focusSearchPending = Configuration.focusSearchOnOpen != null && Configuration.focusSearchOnOpen.Value; });
             }
-            if (GUI.Button(new Rect(body.xMax - closeW - arrowW - 8f, body.y, arrowW, rowH), "»", TortalUITheme.Button))
-            {
-                _slim = false;
-                _focusSearchPending = true;
-                return;
-            }
-            GUI.Label(new Rect(body.x, body.y, body.width - closeW - arrowW - 16f, rowH), "Click to travel", TortalUITheme.Header);
+            GUI.Label(new Rect(body.x, body.y, body.width - arrowW - 8f, rowH), TortalText.L("tortal_ui_click_to_travel"), GiltFrameTheme.Header);
 
             Rect listRect = new Rect(body.x, body.y + rowH + 10f, body.width, body.height - rowH - 10f);
-            TortalUITheme.DrawInset(listRect);
+            GiltFrameTheme.DrawInset(listRect);
 
             GUILayout.BeginArea(new Rect(listRect.x + 4f, listRect.y + 4f, listRect.width - 8f, listRect.height - 8f));
             _scrollPos = GUILayout.BeginScrollView(_scrollPos);
 
+            string tip = TortalText.L("tortal_ui_slim_row_tip");
             int shown = 0;
             foreach (PortalEntry e in _entries)
             {
                 if (!e.Fav) continue;
                 shown++;
 
-                Rect row = GUILayoutUtility.GetRect(GUIContent.none, TortalUITheme.Row,
-                                                    GUILayout.ExpandWidth(true), GUILayout.Height(TortalUITheme.S(44f)));
-                if (GUI.Button(row, e.Label, TortalUITheme.Row))
+                Rect row = GUILayoutUtility.GetRect(GUIContent.none, GiltFrameTheme.Row,
+                                                    GUILayout.ExpandWidth(true), GUILayout.Height(RowHeight()));
+                if (GUI.Button(row, new GUIContent(e.Label, tip), GiltFrameTheme.Row))
                 {
-                    GoOrPrompt(e);
-                    // GoOrPrompt can tear the window down (teleport) or reshape it (PIN prompt) - either
-                    // way this draw pass is done.
-                    GUILayout.EndScrollView();
-                    GUILayout.EndArea();
-                    return;
+                    // Can tear the window down (teleport) or swap it (PIN window): queued, so this pass ends whole.
+                    PortalEntry go = e;
+                    Queue(() => GoOrPrompt(go));
                 }
             }
 
             if (shown == 0)
             {
                 GUILayout.Space(24f);
-                GUILayout.Label("No favorites in this world yet.\nExpand with » and mark some portals with the heart.", TortalUITheme.Note);
+                GUILayout.Label(TortalText.L("tortal_ui_no_favorites"), WrapNote);
             }
 
             GUILayout.EndScrollView();
             GUILayout.EndArea();
-
-            GUI.Label(TortalUITheme.FooterLine(win), "one click travels  ·  » opens the full list", TortalUITheme.Footer);
         }
 
         private void DrawPortalList(Rect area)
@@ -841,48 +1082,55 @@ namespace TortalPortal
 
             string filter = _searchFilter == null ? "" : _searchFilter.ToLowerInvariant();
             int shown = 0;
+            string rowTip = TortalText.L("tortal_ui_row_tip");
+            string heartTip = TortalText.L("tortal_ui_heart_tip");
 
-            bool resort = false;
             foreach (PortalEntry e in _entries)
             {
                 if (filter.Length > 0 && e.SearchKey.IndexOf(filter, StringComparison.Ordinal) < 0) continue;
                 shown++;
 
-                Rect row = GUILayoutUtility.GetRect(GUIContent.none, TortalUITheme.Row,
-                                                    GUILayout.ExpandWidth(true), GUILayout.Height(TortalUITheme.S(44f)));
+                Rect row = GUILayoutUtility.GetRect(GUIContent.none, GiltFrameTheme.Row,
+                                                    GUILayout.ExpandWidth(true), GUILayout.Height(RowHeight()));
 
                 // Painted under the row rather than through the style, so the selection survives hover.
-                if (_selected == e) TortalUITheme.DrawSelection(row);
+                if (_selected == e) GiltFrameTheme.DrawSelection(row);
 
                 // The favorite mark gets its own strip of the row. IMGUI fires EVERY control under a click,
                 // so the star cannot be laid over the row button - the two rects must not overlap.
-                float starW = TortalUITheme.S(30f);
+                float starW = GiltFrameTheme.S(30f);
                 Rect rowRect = new Rect(row.x, row.y, row.width - starW, row.height);
                 Rect starRect = new Rect(row.xMax - starW, row.y, starW, row.height);
 
-                if (GUI.Button(rowRect, e.Label, TortalUITheme.Row)) Select(e);
-
-                float d = TortalUITheme.S(14f);
-                Rect mark = new Rect(starRect.center.x - d * 0.5f, starRect.center.y - d * 0.5f, d, d);
-                if (GUI.Button(starRect, GUIContent.none, GUIStyle.none))
+                if (GUI.Button(rowRect, new GUIContent(e.Label, rowTip), GiltFrameTheme.Row))
                 {
-                    // Click handling runs in its own event pass, never between Layout and Repaint, so the
-                    // resort cannot desync IMGUI's control count.
-                    Favorites.Toggle(e.Pos);
-                    e.Fav = !e.Fav;
-                    resort = true;
+                    PortalEntry pick = e;
+                    Queue(() => Select(pick));
                 }
-                TortalUITheme.DrawHeartMark(mark, e.Fav);
+
+                float d = GiltFrameTheme.S(14f);
+                Rect mark = new Rect(starRect.center.x - d * 0.5f, starRect.center.y - d * 0.5f, d, d);
+                if (GUI.Button(starRect, new GUIContent("", heartTip), GUIStyle.none))
+                {
+                    // Re-sorting changes the order of the GUILayout rows, so it waits for the queue (rule 11).
+                    PortalEntry star = e;
+                    Queue(() =>
+                    {
+                        Favorites.Toggle(star.Pos);
+                        star.Fav = !star.Fav;
+                        SortEntries();
+                    });
+                }
+                GiltFrameTheme.DrawHeartMark(mark, e.Fav);
             }
-            if (resort) SortEntries();
 
             if (shown == 0)
             {
                 GUILayout.Space(24f);
-                GUILayout.Label(_entries.Count > 0 ? "Nothing matches that search."
-                                : PortalRegistry.GetEntries().Count > 0 ? "This is the only portal in the world."
-                                : "Waiting for the server's portal list...",
-                                TortalUITheme.Note);
+                GUILayout.Label(_entries.Count > 0 ? TortalText.L("tortal_ui_no_match")
+                                : PortalRegistry.GetEntries().Count > 0 ? TortalText.L("tortal_ui_only_portal")
+                                : TortalText.L("tortal_ui_waiting_list"),
+                                WrapNote);
             }
 
             GUILayout.EndScrollView();
@@ -953,7 +1201,13 @@ namespace TortalPortal
         private static float FreeCentreFraction()
         {
             if (Screen.width <= 0) return 0.5f;
-            return Mathf.Clamp01((SelectWindowRect().xMax / Screen.width + 1f) * 0.5f);
+
+            // The window can be dragged to either side since 1.7.0: the free strip is whichever side of it is wider.
+            Rect win = SelectWindowRect();
+            float leftFree = Mathf.Max(0f, win.x);
+            float rightFree = Mathf.Max(0f, Screen.width - win.xMax);
+            float centre = rightFree >= leftFree ? (win.xMax + Screen.width) * 0.5f : win.x * 0.5f;
+            return Mathf.Clamp01(centre / Screen.width);
         }
 
         // How far, in screen pixels, Valheim's centre message has to move to clear the destination window.
@@ -963,7 +1217,7 @@ namespace TortalPortal
         // one message it raises fires as it closes, so there is nothing to dodge.
         public static float CentreMessageOffset()
         {
-            if (_instance == null || !_instance._isVisible || _instance._isConfigMode) return 0f;
+            if (_instance == null || !_instance._isVisible || IsModalOpen()) return 0f;
             if (Screen.width <= 0) return 0f;
             return (FreeCentreFraction() - 0.5f) * Screen.width;
         }
@@ -1236,12 +1490,35 @@ namespace TortalPortal
             }
         }
 
+        // How tall the details column has to be for nothing in it to overlap: the picture (when shown) and its hint, the
+        // name and rule, five stat rows, the PIN row and the Teleport button. The window scrolls under this (rule 5).
+        private static float DetailsHeight(float width)
+        {
+            float h = DetailsHeightBelowPicture();
+            if (Configuration.showPreviews == null || Configuration.showPreviews.Value)
+                h += MinPictureHeight(width) + 4f + GiltFrameTheme.S(20f);
+            return h;
+        }
+
+        // The picture is 16:9 of the column when there is room, and gives way (down to half that) before the column has to
+        // scroll: at 1280 x 720 with the Access row (1.7.0) the full-size picture pushed Teleport under the fold.
+        private static float MinPictureHeight(float width) => Mathf.Round(width * 9f / 16f * 0.5f);
+
+        private static float DetailsHeightBelowPicture()
+        {
+            float h = 0f;
+            h += GiltFrameTheme.S(28f) + GiltFrameTheme.S(14f);
+            h += 6f * (GiltFrameTheme.S(20f) + 2f);
+            h += GiltFrameTheme.S(26f) + 8f + GiltFrameTheme.S(44f) + 8f;
+            return h;
+        }
+
         private void DrawDetails(Rect area)
         {
             if (_selected == null)
             {
-                GUI.Label(new Rect(area.x, area.y + area.height * 0.4f, area.width, TortalUITheme.S(40f)),
-                          "Select a portal from the list.", TortalUITheme.Note);
+                GUI.Label(new Rect(area.x, area.y + area.height * 0.4f, area.width, GiltFrameTheme.S(60f)),
+                          TortalText.L("tortal_ui_select_hint"), WrapNote);
                 return;
             }
 
@@ -1249,12 +1526,14 @@ namespace TortalPortal
             float y = area.y;
 
             // The preview block only exists when the player wants pictures - with ShowDestinationPreviews
-            // off the details start at the top and the whole window is narrower (see SelectWindowRect).
+            // off the details start at the top and the whole window is narrower (see DestinationWidth).
             if (Configuration.showPreviews.Value)
             {
-                // Preview, 16:9, in its own inset frame.
-                Rect preview = new Rect(area.x, y, area.width, Mathf.Round(area.width * 9f / 16f));
-                TortalUITheme.DrawInset(preview);
+                // Preview, 16:9 when the column has room for it, in its own inset frame.
+                float room = area.height - DetailsHeightBelowPicture() - 4f - GiltFrameTheme.S(20f);
+                float picH = Mathf.Clamp(room, MinPictureHeight(area.width), Mathf.Round(area.width * 9f / 16f));
+                Rect preview = new Rect(area.x, y, area.width, Mathf.Round(picH));
+                GiltFrameTheme.DrawInset(preview);
                 if (_previewTex != null)
                 {
                     GUI.DrawTexture(new Rect(preview.x + 1f, preview.y + 1f, preview.width - 2f, preview.height - 2f),
@@ -1263,81 +1542,84 @@ namespace TortalPortal
                 else
                 {
                     GUI.Label(preview,
-                              e.Details == DetailState.Pending ? "Reading portal..." :
-                              e.Details == DetailState.Unavailable ? "Could not reach that portal." :
-                              "No snapshot captured yet.",
-                              TortalUITheme.Note);
+                              e.Details == DetailState.Pending ? TortalText.L("tortal_ui_reading") :
+                              e.Details == DetailState.Unavailable ? TortalText.L("tortal_ui_unreachable") :
+                              TortalText.L("tortal_ui_no_snapshot"),
+                              WrapNote);
                 }
-                TortalUITheme.DrawOutline(preview, new Color(TortalUITheme.Gold.r, TortalUITheme.Gold.g, TortalUITheme.Gold.b, 0.8f), 1f);
+                GiltFrameTheme.DrawOutline(preview, new Color(GiltFrameTheme.Gold.r, GiltFrameTheme.Gold.g, GiltFrameTheme.Gold.b, 0.8f), 1f);
 
-                // Invisible until hovered, laid over the thumbnail: clicking it opens the shot full size.
-                if (_previewTex != null && GUI.Button(preview, GUIContent.none, TortalUITheme.ImageButton))
+                // Invisible until hovered, laid over the thumbnail: clicking it opens the shot full size. Queued: the
+                // picture view replaces this window (rule 11).
+                if (_previewTex != null &&
+                    GUI.Button(preview, new GUIContent("", TortalText.L("tortal_ui_image_tip")), GiltFrameTheme.ImageButton))
                 {
-                    _previewExpanded = true;
-                    return;
+                    Queue(() => { if (_selected != null) _previewExpanded = true; });
                 }
                 y = preview.yMax + 4f;
 
                 if (_previewTex != null)
                 {
-                    GUI.Label(new Rect(area.x, y, area.width, TortalUITheme.S(16f)),
-                              "click the image to view it full size", TortalUITheme.Footer);
+                    GUI.Label(new Rect(area.x, y, area.width, GiltFrameTheme.S(16f)),
+                              TortalText.L("tortal_ui_image_hint"), GiltFrameTheme.Footer);
                 }
-                y += TortalUITheme.S(20f);
+                y += GiltFrameTheme.S(20f);
             }
 
-            GUI.Label(new Rect(area.x, y, area.width, TortalUITheme.S(24f)), e.Tag, TortalUITheme.SubTitle);
-            y += TortalUITheme.S(28f);
-            TortalUITheme.DrawRule(new Rect(area.x, y, area.width, 1f));
-            y += TortalUITheme.S(14f);
+            GUI.Label(new Rect(area.x, y, area.width, GiltFrameTheme.S(24f)), e.Tag, GiltFrameTheme.SubTitle);
+            y += GiltFrameTheme.S(28f);
+            GiltFrameTheme.DrawRule(new Rect(area.x, y, area.width, 1f));
+            y += GiltFrameTheme.S(14f);
 
-            y = StatRow(area, y, "Owner", e.Creator);
-            y = StatRow(area, y, "Biome", PrettyBiome(e.Biome));
-            y = StatRow(area, y, "Distance", $"{Mathf.RoundToInt(e.Distance)} m");
-            y = StatRow(area, y, "Position", $"{(int)e.Pos.x}, {(int)e.Pos.y}, {(int)e.Pos.z}");
-            StatRow(area, y, "Status", e.Locked
-                ? $"<color={TortalUITheme.HexLocked}>Locked</color>"
-                : $"<color={TortalUITheme.HexOpen}>Open</color>");
+            y = StatRow(area, y, TortalText.L("tortal_ui_owner"), e.Creator);
+            y = StatRow(area, y, TortalText.L("tortal_ui_biome"), TortalText.Biome(e.Biome));
+            y = StatRow(area, y, TortalText.L("tortal_ui_distance"), TortalText.L("tortal_ui_distance_m", Mathf.RoundToInt(e.Distance)));
+            y = StatRow(area, y, TortalText.L("tortal_ui_position"), $"{(int)e.Pos.x}, {(int)e.Pos.y}, {(int)e.Pos.z}");
+            y = StatRow(area, y, TortalText.L("tortal_ui_status"), e.Locked
+                ? $"<color={GiltFrameTheme.HexLocked}>{TortalText.L("tortal_ui_locked")}</color>"
+                : $"<color={GiltFrameTheme.HexOpen}>{TortalText.L("tortal_ui_open")}</color>");
+            StatRow(area, y, TortalText.L("tortal_ui_access"), PortalAccess.Describe(e.Access, e.GuildName));
 
             // The action block is pinned to the bottom of the column so it never moves between selections.
-            float actionH = TortalUITheme.S(44f);
+            float actionH = GiltFrameTheme.S(44f);
             Rect action = new Rect(area.x, area.yMax - actionH, area.width, actionH);
 
             if (_showPinPrompt)
             {
-                float pinH = TortalUITheme.S(26f);
-                float pinLabelW = TortalUITheme.S(40f);
+                float pinH = GiltFrameTheme.S(26f);
+                string pinLabel = TortalText.L("tortal_ui_pin");
+                float pinLabelW = TortalWindow.FitWidth(pinLabel, GiltFrameTheme.Header, GiltFrameTheme.S(40f)) - 12f;
                 Rect pinRow = new Rect(area.x, action.y - pinH - 8f, area.width, pinH);
-                GUI.Label(new Rect(pinRow.x, pinRow.y, pinLabelW, pinRow.height), "PIN", TortalUITheme.Header);
+                GUI.Label(new Rect(pinRow.x, pinRow.y, pinLabelW, pinRow.height), pinLabel, GiltFrameTheme.Header);
                 GUI.SetNextControlName(PinFieldName);
                 _pinInput = GUI.PasswordField(new Rect(pinRow.x + pinLabelW + 4f, pinRow.y, pinRow.width - pinLabelW - 4f, pinRow.height),
-                                              _pinInput, '*', 10, TortalUITheme.Field);
+                                              _pinInput, '*', 10, GiltFrameTheme.Field);
 
-                if (GUI.Button(action, "Unlock & Teleport", TortalUITheme.Primary))
+                if (GUI.Button(action, new GUIContent(TortalText.L("tortal_ui_unlock_teleport"), TortalText.L("tortal_ui_teleport_tip")), GiltFrameTheme.Primary))
                 {
                     // The PIN rides on the portal's own ZDO, which for a distant gate has to come from the
                     // server first. Selecting the row asked for it; this only fires early.
                     if (e.Details != DetailState.Resolved)
                     {
                         Player.m_localPlayer.Message(MessageHud.MessageType.Center,
-                            e.Details == DetailState.Pending ? "Still reading that portal..." : "That portal could not be reached.");
+                            TortalText.L(e.Details == DetailState.Pending ? "tortal_msg_still_reading" : "tortal_msg_unreachable"));
                     }
-                    else if (_pinInput == e.Pin) ExecuteTeleport(e);
-                    else Player.m_localPlayer.Message(MessageHud.MessageType.Center, "Incorrect PIN!");
+                    else if (_pinInput == e.Pin) Queue(() => ExecuteTeleport(e));
+                    else Player.m_localPlayer.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_wrong_pin"));
                 }
             }
-            else if (GUI.Button(action, "Teleport", TortalUITheme.Primary))
+            else if (GUI.Button(action, new GUIContent(TortalText.L("tortal_ui_teleport"), TortalText.L("tortal_ui_teleport_tip")), GiltFrameTheme.Primary))
             {
-                ExecuteTeleport(e);
+                Queue(() => ExecuteTeleport(e));
             }
         }
 
         private static float StatRow(Rect area, float y, string key, string value)
         {
-            float keyW = TortalUITheme.S(84f);
-            float lineH = TortalUITheme.S(20f);
-            GUI.Label(new Rect(area.x, y, keyW, lineH), key, TortalUITheme.Key);
-            GUI.Label(new Rect(area.x + keyW + 4f, y, area.width - keyW - 4f, lineH), value, TortalUITheme.Value);
+            float keyW = Mathf.Min(area.width * 0.45f, TortalWindow.FitWidth(key, GiltFrameTheme.Key, GiltFrameTheme.S(84f)) - 12f);
+            float lineH = GiltFrameTheme.S(20f);
+            GUI.Label(new Rect(area.x, y, keyW, lineH), key, GiltFrameTheme.Key);
+            GUI.Label(new Rect(area.x + keyW + 4f, y, area.width - keyW - 4f, lineH), value, GiltFrameTheme.Value);
             return y + lineH + 2f;
         }
 
@@ -1346,6 +1628,12 @@ namespace TortalPortal
         // Nothing else is drawn while this is up, on purpose: IMGUI hit-tests every control whose rect contains
         // the cursor, so an overlay laid on top of the picker would let one click land on both. Suppressing the
         // picker entirely is the only reliable way to make a modal modal.
+        //
+        // Menus schema v2: a full-screen view rather than a window - it is sized to the screen, so there is no spot to
+        // drag it to or remember (rules 2-4) and nothing to scroll (5). It holds the rest: Esc closes it, and so does a
+        // left click, which the footer says (6); it is modal (8: the player stands still and the map ignores the wheel
+        // and the clicks, see IsModalOpen and IsPointerOverWindow); a vanilla menu or the portal going closes it (9, 12);
+        // every word is the player's language (13).
         private void DrawExpandedPreview()
         {
             // Arrow keys page through the album, matching the on-screen arrows.
@@ -1356,7 +1644,7 @@ namespace TortalPortal
                 if (ev.keyCode == KeyCode.RightArrow) { ev.Use(); CyclePreview(1); return; }
             }
 
-            TortalUITheme.DrawFill(new Rect(0f, 0f, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.86f));
+            GiltFrameTheme.DrawFill(new Rect(0f, 0f, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.86f));
 
             // The live feed rides the album. Ticking on every drawn frame is what keeps it alive - any
             // way of leaving this screen stops the ticks and the feed shuts itself down within half a
@@ -1371,8 +1659,8 @@ namespace TortalPortal
                 : _previewTex != null && _previewTex.height > 0
                     ? _previewTex.width / (float)_previewTex.height
                     : 16f / 9f;
-            float chromeW = 2f * (TortalUITheme.Band + TortalUITheme.Pad);
-            float chromeH = 2f * TortalUITheme.Band + TortalUITheme.TitleHeight + TortalUITheme.FooterHeight;
+            float chromeW = 2f * (GiltFrameTheme.Band + GiltFrameTheme.Pad);
+            float chromeH = 2f * GiltFrameTheme.Band + GiltFrameTheme.TitleHeight + GiltFrameTheme.FooterHeight;
 
             float availW = Mathf.Max(240f, Screen.width - 48f - chromeW);
             float availH = Mathf.Max(160f, Screen.height - 48f - chromeH);
@@ -1386,10 +1674,10 @@ namespace TortalPortal
                 Mathf.Round(imgW + chromeW),
                 Mathf.Round(imgH + chromeH));
 
-            TortalUITheme.DrawWindow(win, _selected.Tag);
+            GiltFrameTheme.DrawWindow(win, _selected.Tag);
 
             // Body() is exactly the image rect - the window was built around it.
-            Rect body = TortalUITheme.Body(win);
+            Rect body = GiltFrameTheme.Body(win);
 
             // Steering the live camera: right-drag looks around, the wheel zooms. Right button on purpose
             // - IMGUI buttons only answer the left, so steering can never collide with click-to-close, and
@@ -1419,35 +1707,32 @@ namespace TortalPortal
             else
             {
                 GUI.Label(body,
-                          _selected.Details == DetailState.Pending ? "Reading portal..." :
-                          _selected.Details == DetailState.Unavailable ? "Could not reach that portal." :
-                          "No snapshot captured yet.",
-                          TortalUITheme.Note);
+                          _selected.Details == DetailState.Pending ? TortalText.L("tortal_ui_reading") :
+                          _selected.Details == DetailState.Unavailable ? TortalText.L("tortal_ui_unreachable") :
+                          TortalText.L("tortal_ui_no_snapshot"),
+                          WrapNote);
             }
-            TortalUITheme.DrawOutline(body, new Color(TortalUITheme.Gold.r, TortalUITheme.Gold.g, TortalUITheme.Gold.b, 0.8f), 1f);
+            GiltFrameTheme.DrawOutline(body, new Color(GiltFrameTheme.Gold.r, GiltFrameTheme.Gold.g, GiltFrameTheme.Gold.b, 0.8f), 1f);
 
-            // The footer says what the eye is looking at: a live destination, a feed still warming (the
-            // far world streaming in behind the stored still), or just the photograph.
-            // The state badge goes ON the picture, not into the footer sentence. Spliced in among "arrows
-            // flip through portals" and drawn in the same muted gold, the one thing on screen that changes
-            // under you was the least visible thing on it - you had to already know where to look.
+            // The state badge goes ON the picture, not into the footer sentence: the one thing on screen that changes
+            // under you must not be the least visible thing on it.
             DrawFeedBadge(body, live != null, LivePreview.Active);
 
-            string controls = live != null ? "right-drag to look, wheel to zoom   ·   " : "";
-            GUI.Label(TortalUITheme.FooterLine(win),
-                      $"{PrettyBiome(_selected.Biome)}   ·   {(int)_selected.Pos.x}, {(int)_selected.Pos.y}, {(int)_selected.Pos.z}" +
-                      $"   ·   {controls}arrows flip through portals   ·   left-click to close",
-                      TortalUITheme.Footer);
+            string controls = live != null ? TortalText.L("tortal_album_live_controls") + "   ·   " : "";
+            GUI.Label(GiltFrameTheme.FooterLine(win),
+                      $"{TortalText.Biome(_selected.Biome)}   ·   {(int)_selected.Pos.x}, {(int)_selected.Pos.y}, {(int)_selected.Pos.z}" +
+                      $"   ·   {controls}{TortalText.L("tortal_album_controls")}",
+                      GiltFrameTheme.Footer);
 
             // The page-turn arrows, parked in the side gutters outside the frame.
-            float arrowW = TortalUITheme.S(52f);
-            float arrowH = TortalUITheme.S(96f);
+            float arrowW = GiltFrameTheme.S(52f);
+            float arrowH = GiltFrameTheme.S(96f);
             Rect prev = new Rect(Mathf.Max(8f, win.x - arrowW - 12f), Mathf.Round((Screen.height - arrowH) * 0.5f), arrowW, arrowH);
             Rect next = new Rect(Mathf.Min(Screen.width - arrowW - 8f, win.xMax + 12f), prev.y, arrowW, arrowH);
 
             bool cycled = false;
-            if (GUI.Button(prev, "<", TortalUITheme.Primary)) { CyclePreview(-1); cycled = true; }
-            if (GUI.Button(next, ">", TortalUITheme.Primary)) { CyclePreview(1); cycled = true; }
+            if (GUI.Button(prev, "<", GiltFrameTheme.Primary)) { CyclePreview(-1); cycled = true; }
+            if (GUI.Button(next, ">", GiltFrameTheme.Primary)) { CyclePreview(1); cycled = true; }
 
             // Close on a LEFT click, handled as a raw event rather than as a full-screen GUI.Button.
             //
@@ -1465,7 +1750,6 @@ namespace TortalPortal
                 ev.Use();
             }
         }
-
         // Page to the neighbouring portal in the list order the player is already looking at (favorites
         // first, then alphabetical, honouring the current search filter), staying inside the lightbox. The
         // new portal's snapshot is fetched exactly as a row click would - the frame just waits for it.
@@ -1510,7 +1794,7 @@ namespace TortalPortal
 
         private static string ConfigIconLabel(string icon, Sprite resolved)
         {
-            if (string.IsNullOrEmpty(icon)) return "Default";
+            if (string.IsNullOrEmpty(icon)) return TortalText.L("tortal_cfg_icon_default");
 
             // Pretty() only ever changes how it READS. The filename stays the id - it is what goes on the
             // portal's ZDO and what the server's catalogue is keyed by.
@@ -1519,8 +1803,8 @@ namespace TortalPortal
 
             // "Not here" and "on its way here" are different answers and the player deserves to know which.
             return TortalPinLibrary.Find(icon) != null
-                ? $"{shown}  <color={TortalUITheme.HexMuted}>(arriving from the server...)</color>"
-                : $"{shown}  <color={TortalUITheme.HexMuted}>(not installed here)</color>";
+                ? $"{shown}  <color={GiltFrameTheme.HexMuted}>{TortalText.L("tortal_cfg_icon_arriving")}</color>"
+                : $"{shown}  <color={GiltFrameTheme.HexMuted}>{TortalText.L("tortal_cfg_icon_missing")}</color>";
         }
 
         // ---- the icon grid ---------------------------------------------------------------------------------
@@ -1551,20 +1835,21 @@ namespace TortalPortal
                 string icon = choices[i];
                 bool isCurrent = string.Equals(icon ?? "", _configIcon ?? "", StringComparison.OrdinalIgnoreCase);
 
-                if (isCurrent) TortalUITheme.DrawSelection(r);
+                if (isCurrent) GiltFrameTheme.DrawSelection(r);
 
-                // ImageButton is transparent until hovered and then puts a gold edge round the picture -
-                // built for exactly this, back when the only image button was the preview thumbnail.
-                if (GUI.Button(r, GUIContent.none, TortalUITheme.ImageButton)) clicked = i;
+                // ImageButton is transparent until hovered and then puts a gold edge round the picture. The tooltip
+                // names the icon (rule 7), so the grid no longer needs a label row to say what a picture is.
+                Sprite sprite = string.IsNullOrEmpty(icon) ? null : TortalPinIcon.GetByName(icon);
+                string tip = string.IsNullOrEmpty(icon) ? TortalText.L("tortal_cfg_icon_default_tip") : ConfigIconLabel(icon, sprite);
+                if (GUI.Button(r, new GUIContent("", tip), GiltFrameTheme.ImageButton)) clicked = i;
 
                 if (string.IsNullOrEmpty(icon))
                 {
                     // "No icon of its own" - the portal takes whatever this player's own setting says.
-                    GUI.Label(r, "—", TortalUITheme.Note);
+                    GUI.Label(r, "—", GiltFrameTheme.Note);
                     continue;
                 }
 
-                Sprite sprite = TortalPinIcon.GetByName(icon);
                 if (sprite != null && sprite.texture != null)
                 {
                     Rect inner = new Rect(r.x + 4f, r.y + 4f, r.width - 8f, r.height - 8f);
@@ -1575,47 +1860,49 @@ namespace TortalPortal
                     // Named but not drawable here - either still coming down or genuinely absent. Either way
                     // the cell stays clickable, because a choice made by somebody whose install has the
                     // picture must not be silently strippable by somebody whose install does not.
-                    GUI.Label(r, "<color=" + TortalUITheme.HexMuted + ">?</color>", TortalUITheme.Note);
+                    GUI.Label(r, "<color=" + GiltFrameTheme.HexMuted + ">?</color>", GiltFrameTheme.Note);
                 }
             }
 
             return clicked;
         }
 
-        // Drawn last, over everything, so it reads as sitting on top of the configuration window rather than
-        // inside it. Sides itself against whichever edge has room.
-        private void DrawIconPullout(Rect win, List<string> choices)
+        // The side list that belongs to the configuration window (rule 10: it follows its anchor rather than being a
+        // window of its own to drag). Sides itself against whichever edge has room.
+        private void DrawIconPullout(Rect anchor, List<string> choices)
         {
-            float pw = Mathf.Min(Screen.width - 40f, TortalUITheme.S(340f));
-            float ph = Mathf.Min(Screen.height - 80f, TortalUITheme.S(420f));
+            float pw = Mathf.Min(Screen.width - 40f, GiltFrameTheme.S(340f));
+            float ph = Mathf.Min(Screen.height, GiltFrameTheme.S(420f));
 
-            float px = win.xMax + 12f;
-            if (px + pw > Screen.width - 10f) px = win.x - pw - 12f;
+            float px = anchor.xMax + 12f;
+            if (px + pw > Screen.width - 10f) px = anchor.x - pw - 12f;
             if (px < 10f) px = Mathf.Max(10f, (Screen.width - pw) * 0.5f);
 
-            Rect pull = new Rect(px, win.y, pw, ph);
-            TortalUITheme.DrawWindow(pull, "Map Icons");
+            _iconWin.FollowAnchor(new Rect(px, anchor.y, pw, ph));
+            _iconWin.Draw(TortalText.L("tortal_icons_title"), pw, ph, 0f,
+                body: pbody =>
+                {
+                    float cell = GiltFrameTheme.S(44f);
 
-            Rect pbody = TortalUITheme.Body(pull);
-            float cell = TortalUITheme.S(44f);
+                    // Room for the scrollbar, so the last column is never half-hidden under it.
+                    float contentW = pbody.width - GiltFrameTheme.S(18f);
+                    int perRow = Mathf.Max(1, Mathf.FloorToInt(contentW / cell));
+                    int rows = Mathf.CeilToInt(choices.Count / (float)perRow);
+                    Rect content = new Rect(0f, 0f, contentW, rows * cell);
 
-            // Room for the scrollbar, so the last column is never half-hidden under it.
-            float contentW = pbody.width - TortalUITheme.S(18f);
-            int perRow = Mathf.Max(1, Mathf.FloorToInt(contentW / cell));
-            int rows = Mathf.CeilToInt(choices.Count / (float)perRow);
-            Rect content = new Rect(0f, 0f, contentW, rows * cell);
+                    _iconScroll = GUI.BeginScrollView(pbody, _iconScroll, content);
+                    int clicked = DrawIconGrid(content, choices, choices.Count, perRow, cell);
+                    GUI.EndScrollView();
 
-            _iconScroll = GUI.BeginScrollView(pbody, _iconScroll, content);
-            int clicked = DrawIconGrid(content, choices, choices.Count, perRow, cell);
-            GUI.EndScrollView();
-
-            if (clicked >= 0)
-            {
-                _configIcon = choices[clicked];
-                _iconPulloutOpen = false;
-            }
-
-            GUI.Label(TortalUITheme.FooterLine(pull), $"{choices.Count - 1} icon(s) available", TortalUITheme.Footer);
+                    if (clicked >= 0)
+                    {
+                        string pick = choices[clicked];
+                        Queue(() => { _configIcon = pick; _iconPulloutOpen = false; });
+                    }
+                },
+                buttons: null, buttonRowHeight: 0f,
+                footer: TortalText.L("tortal_icons_count", choices.Count - 1));
+            _iconWin.BringToFront();
         }
 
         // Leaving the configuration window. Straight back to the destination list when that is where the
@@ -1623,6 +1910,8 @@ namespace TortalPortal
         // than on the next visit; otherwise closed, which is what pressing E at the gate should do.
         private void CloseConfig()
         {
+            _configWin.Closing();
+            _iconWin.Closing();
             if (_returnToSelect && CurrentSourcePortal != null)
             {
                 _returnToSelect = false;
@@ -1633,36 +1922,135 @@ namespace TortalPortal
             HideUI();
         }
 
+        // Public -> Owner only -> Guild (when the player is in one) -> Admins only -> Public.
+        private void StepAccess()
+        {
+            switch (_configAccess)
+            {
+                case PortalAccessProfile.Public:
+                    _configAccess = PortalAccessProfile.OwnerOnly;
+                    break;
+                case PortalAccessProfile.OwnerOnly:
+                    if (PortalAccess.TryOwnGuild(out int gid, out string gname))
+                    {
+                        _configAccess = PortalAccessProfile.Guild;
+                        _configGuildId = gid;
+                        _configGuildName = gname ?? "";
+                    }
+                    else _configAccess = PortalAccessProfile.AdminsOnly;
+                    break;
+                case PortalAccessProfile.Guild:
+                    _configAccess = PortalAccessProfile.AdminsOnly;
+                    break;
+                default:
+                    _configAccess = PortalAccessProfile.Public;
+                    break;
+            }
+        }
+
+        private static float ConfigWindowWidth() => Mathf.Min(Screen.width - 40f, GiltFrameTheme.S(540f));
+
+        // The widest of a toggle's two labels, plus the heart's room on both sides for the favorite (its label is centred).
+        internal static float ToggleNeed(bool fav)
+        {
+            GUIStyle st = GiltFrameTheme.Button;
+            if (st == null) return 0f;
+            float heart = fav ? 2f * (GiltFrameTheme.S(28f) - GiltFrameTheme.S(10f) + 6f) : 0f;
+            float a = st.CalcSize(new GUIContent(TortalText.L(fav ? "tortal_cfg_fav_on" : "tortal_cfg_pin_on"))).x;
+            float b = st.CalcSize(new GUIContent(TortalText.L(fav ? "tortal_cfg_fav_off" : "tortal_cfg_pin_off"))).x;
+            return Mathf.Max(a, b) + heart;
+        }
+
+        internal static bool TogglesStacked(float bodyWidth) => Mathf.Max(ToggleNeed(false), ToggleNeed(true)) > (bodyWidth - 12f) * 0.5f;
+
+        private void SaveConfig()
+        {
+            if (CurrentSourcePortal == null) { HideUI(); return; }
+
+            string finalPin = _configHasPin ? _configPin : "";
+            ZNetView nview = CurrentSourcePortal.GetComponent<ZNetView>();
+            if (nview == null || !nview.IsValid()) { HideUI(); return; }
+            ZDO zdo = nview.GetZDO();
+
+            // A write to a ZDO this peer does not own is discarded at the next sync, which is what an
+            // admin editing somebody else's gate would hit - the window would close on a saved message
+            // and nothing would have changed.
+            if (!nview.IsOwner()) nview.ClaimOwnership();
+
+            zdo.Set(ZDOVars.s_tag, _configName);
+            zdo.Set("PortalPIN", finalPin);
+            zdo.Set(TortalPinIcon.ZdoKey, _configIcon ?? "");
+            zdo.Set(PortalAccess.ZdoKey, (int)_configAccess);
+            zdo.Set(PortalAccess.GuildIdKey, _configAccess == PortalAccessProfile.Guild ? _configGuildId : 0);
+            zdo.Set(PortalAccess.GuildNameKey, _configAccess == PortalAccessProfile.Guild ? (_configGuildName ?? "") : "");
+
+            // A favorite is a line in a local file, not ZDO state, and needs no ownership - but it is
+            // written HERE rather than when the button was clicked so that Cancel discards it too.
+            if (_configFavorite != Favorites.IsFavorite(zdo.GetPosition())) Favorites.Toggle(zdo.GetPosition());
+            Player.m_localPlayer.Message(MessageHud.MessageType.Center, TortalText.L("tortal_msg_config_saved"));
+            CloseConfig();
+        }
+
+        // The height the configuration layout needs: name, icon grid and its label, the two toggles, the PIN field and
+        // the note. Under it the window scrolls (rule 5).
+        private float ConfigBodyHeight(int iconChoices)
+        {
+            float lineH = GiltFrameTheme.S(20f), fieldH = GiltFrameTheme.S(28f);
+            float h = lineH + 4f + fieldH + 16f;
+            if (iconChoices > 1) h += lineH + 4f + GiltFrameTheme.S(44f) * IconRowsInline + 4f + lineH + 12f;
+            h += fieldH + 12f;
+            if (TogglesStacked(ConfigWindowWidth() - 2f * (GiltFrameTheme.Band + GiltFrameTheme.Pad))) h += fieldH + 8f;
+            h += fieldH + 12f;                                   // 1.7.0: the access profile
+            h += lineH + 4f + fieldH + 8f;
+            h += lineH * 2f + 4f;
+            return h;
+        }
+
         private void DrawConfigUI()
         {
-            float w = Mathf.Min(Screen.width - 80f, TortalUITheme.S(540f));
-            // Taller than it was: the icon grid is two rows where the old cycler was one line.
-            float h = Mathf.Min(Screen.height - 80f, TortalUITheme.S(520f));
-            Rect win = new Rect(Mathf.Round((Screen.width - w) * 0.5f), Mathf.Round((Screen.height - h) * 0.5f), w, h);
+            List<string> iconChoices = ConfigIconChoices();
+            if (iconChoices.Count <= 1) _iconPulloutOpen = false;
 
-            TortalUITheme.DrawWindow(win, "Portal Configuration");
+            _configWin.Draw(TortalText.L("tortal_cfg_title"), ConfigWindowWidth(), GiltFrameTheme.S(560f), ConfigBodyHeight(iconChoices.Count),
+                body: body => DrawConfigBody(body, iconChoices),
+                buttons: r =>
+                {
+                    Rect save = new Rect(r.x, r.y, r.width * 0.5f - 8f, r.height);
+                    Rect cancel = new Rect(save.xMax + 16f, r.y, save.width, r.height);
+                    if (GUI.Button(save, new GUIContent(TortalText.L("tortal_cfg_save"), TortalText.L("tortal_cfg_save_tip")), GiltFrameTheme.Primary))
+                        Queue(SaveConfig);
+                    if (GUI.Button(cancel, new GUIContent(TortalText.L("tortal_ui_cancel"), TortalText.L("tortal_cfg_cancel_tip")), GiltFrameTheme.Primary))
+                        Queue(CloseConfig);
+                },
+                buttonRowHeight: GiltFrameTheme.S(40f),
+                footer: TortalText.L("tortal_ui_footer"));
 
-            Rect body = TortalUITheme.Body(win);
+            // After the configuration window, so it is drawn (and brought) in front of it.
+            if (_iconPulloutOpen) DrawIconPullout(_configWin.Rect, iconChoices);
+            else _iconWin.Closing();
+        }
+
+        private void DrawConfigBody(Rect body, List<string> iconChoices)
+        {
             float y = body.y;
-            float lineH = TortalUITheme.S(20f);
-            float fieldH = TortalUITheme.S(28f);
-            float fieldW = TortalUITheme.S(200f);
+            float lineH = GiltFrameTheme.S(20f);
+            float fieldH = GiltFrameTheme.S(28f);
+            float fieldW = GiltFrameTheme.S(200f);
 
-            GUI.Label(new Rect(body.x, y, body.width, lineH), "Portal name", TortalUITheme.Header);
+            GUI.Label(new Rect(body.x, y, body.width, lineH), TortalText.L("tortal_cfg_name"), GiltFrameTheme.Header);
             y += lineH + 4f;
             GUI.SetNextControlName(ConfigNameFieldName);
-            _configName = GUI.TextField(new Rect(body.x, y, body.width, fieldH), _configName, 20, TortalUITheme.Field);
+            _configName = GUI.TextField(new Rect(body.x, y, body.width, fieldH), _configName, 20, GiltFrameTheme.Field);
             y += fieldH + 16f;
 
             // Hidden entirely when there is only "Default" to choose from - a picker offering one choice is
             // furniture. Otherwise: two rows of clickable icons, and a way in to the rest.
-            List<string> iconChoices = ConfigIconChoices();
             if (iconChoices.Count > 1)
             {
-                GUI.Label(new Rect(body.x, y, body.width, lineH), "Map icon", TortalUITheme.Header);
+                GUI.Label(new Rect(body.x, y, body.width, lineH), TortalText.L("tortal_cfg_icon"), GiltFrameTheme.Header);
                 y += lineH + 4f;
 
-                float cell = TortalUITheme.S(44f);
+                float cell = GiltFrameTheme.S(44f);
                 int perRow = Mathf.Max(1, Mathf.FloorToInt(body.width / cell));
                 int inlineCapacity = perRow * IconRowsInline;
                 bool overflow = iconChoices.Count > inlineCapacity;
@@ -1675,98 +2063,74 @@ namespace TortalPortal
                 int clicked = DrawIconGrid(grid, iconChoices, inlineCount, perRow, cell);
                 if (clicked >= 0)
                 {
-                    _configIcon = iconChoices[clicked];
-                    _iconPulloutOpen = false;
+                    string pick = iconChoices[clicked];
+                    Queue(() => { _configIcon = pick; _iconPulloutOpen = false; });
                 }
 
                 if (overflow)
                 {
                     Rect more = IconCellRect(grid, inlineCapacity - 1, perRow, cell);
-                    if (GUI.Button(more, $"+{iconChoices.Count - inlineCount}\n▸", TortalUITheme.Button))
+                    if (GUI.Button(more, new GUIContent($"+{iconChoices.Count - inlineCount}\n▸", TortalText.L("tortal_cfg_icon_more_tip")), GiltFrameTheme.Button))
                     {
-                        _iconPulloutOpen = !_iconPulloutOpen;
+                        Queue(() => _iconPulloutOpen = !_iconPulloutOpen);
                     }
                 }
 
                 y += grid.height + 4f;
                 GUI.Label(new Rect(body.x, y, body.width, lineH),
-                          ConfigIconLabel(_configIcon, TortalPinIcon.GetByName(_configIcon)), TortalUITheme.Value);
+                          ConfigIconLabel(_configIcon, TortalPinIcon.GetByName(_configIcon)), GiltFrameTheme.Value);
                 y += lineH + 12f;
             }
-            else
-            {
-                _iconPulloutOpen = false;
-            }
 
-            // The two toggles share a row. Widths are clamped rather than fixed so a large UITextScale
-            // narrows them instead of running the Favorite button off the edge of the frame.
-            float toggleW = Mathf.Min(fieldW, (body.width - 12f) * 0.5f);
+            // The two toggles share a row when both labels fit half the body; in a language where they do not (rule 13:
+            // Portuguese, Russian and Japanese did not at the default text size) each gets a row of its own.
+            bool stacked = TogglesStacked(body.width);
+            float toggleW = stacked ? body.width : (body.width - 12f) * 0.5f;
             Rect pinBtn = new Rect(body.x, y, toggleW, fieldH);
-            Rect favBtn = new Rect(body.x + toggleW + 12f, y, toggleW, fieldH);
+            Rect favBtn = stacked ? new Rect(body.x, y + fieldH + 8f, toggleW, fieldH)
+                                  : new Rect(body.x + toggleW + 12f, y, toggleW, fieldH);
 
-            if (GUI.Button(pinBtn, _configHasPin ? "PIN lock:  ON" : "PIN lock:  OFF", TortalUITheme.Button))
+            if (GUI.Button(pinBtn, new GUIContent(TortalText.L(_configHasPin ? "tortal_cfg_pin_on" : "tortal_cfg_pin_off"),
+                                                   TortalText.L("tortal_cfg_pin_note")), GiltFrameTheme.Button))
             {
-                _configHasPin = !_configHasPin;
+                Queue(() => _configHasPin = !_configHasPin);
             }
 
-            if (GUI.Button(favBtn, _configFavorite ? "Favorite:  ON" : "Favorite:  OFF", TortalUITheme.Button))
+            // The heart sits inside the button's left edge, so the label is pushed clear of it.
+            float heart = fieldH - GiltFrameTheme.S(10f);
+            if (GUI.Button(favBtn, new GUIContent(TortalText.L(_configFavorite ? "tortal_cfg_fav_on" : "tortal_cfg_fav_off"),
+                                                   TortalText.L("tortal_cfg_fav_tip")), GiltFrameTheme.Button))
             {
-                _configFavorite = !_configFavorite;
+                Queue(() => _configFavorite = !_configFavorite);
             }
 
             // The same heart the destination list uses, drawn over the left of the button - one texture,
             // tinted gold when lit and a grey ghost when not, so starred reads identically in both places.
-            float heart = fieldH - TortalUITheme.S(10f);
-            TortalUITheme.DrawHeartMark(new Rect(favBtn.x + 6f, favBtn.y + (fieldH - heart) * 0.5f, heart, heart), _configFavorite);
+            GiltFrameTheme.DrawHeartMark(new Rect(favBtn.x + 6f, favBtn.y + (fieldH - heart) * 0.5f, heart, heart), _configFavorite);
 
+            y += fieldH + 12f + (stacked ? fieldH + 8f : 0f);
+
+            // 1.7.0: who may use this portal. One button that steps through the profiles; Guild is offered only while
+            // the player saving it is in a guild (Smoothbrain's Guilds), and takes that guild.
+            string accessLabel = TortalText.L("tortal_cfg_access", PortalAccess.Describe(_configAccess, _configGuildName));
+            if (GUI.Button(new Rect(body.x, y, body.width, fieldH),
+                           new GUIContent(accessLabel, TortalText.L("tortal_cfg_access_tip")), GiltFrameTheme.Button))
+            {
+                Queue(StepAccess);
+            }
             y += fieldH + 12f;
 
             if (_configHasPin)
             {
-                GUI.Label(new Rect(body.x, y, body.width, lineH), "PIN", TortalUITheme.Header);
+                GUI.Label(new Rect(body.x, y, body.width, lineH), TortalText.L("tortal_ui_pin"), GiltFrameTheme.Header);
                 y += lineH + 4f;
                 GUI.SetNextControlName(ConfigPinFieldName);
-                _configPin = GUI.TextField(new Rect(body.x, y, fieldW, fieldH), _configPin, 10, TortalUITheme.Field);
+                _configPin = GUI.TextField(new Rect(body.x, y, fieldW, fieldH), _configPin, 10, GiltFrameTheme.Field);
+                y += fieldH + 8f;
             }
 
-            float btnH = TortalUITheme.S(40f);
-            Rect save = new Rect(body.x, body.yMax - btnH, body.width * 0.5f - 8f, btnH);
-            Rect cancel = new Rect(save.xMax + 16f, save.y, save.width, save.height);
-
-            if (GUI.Button(save, "Save", TortalUITheme.Primary))
-            {
-                string finalPin = _configHasPin ? _configPin : "";
-                ZNetView nview = CurrentSourcePortal.GetComponent<ZNetView>();
-                ZDO zdo = nview.GetZDO();
-
-                // A write to a ZDO this peer does not own is discarded at the next sync, which is what an
-                // admin editing somebody else's gate would hit - the window would close on a saved message
-                // and nothing would have changed.
-                if (!nview.IsOwner()) nview.ClaimOwnership();
-
-                zdo.Set(ZDOVars.s_tag, _configName);
-                zdo.Set("PortalPIN", finalPin);
-                zdo.Set(TortalPinIcon.ZdoKey, _configIcon ?? "");
-
-                // A favorite is a line in a local file, not ZDO state, and needs no ownership - but it is
-                // written HERE rather than when the button was clicked so that Cancel discards it too.
-                if (_configFavorite != Favorites.IsFavorite(zdo.GetPosition())) Favorites.Toggle(zdo.GetPosition());
-                Player.m_localPlayer.Message(MessageHud.MessageType.Center, "Portal configuration saved.");
-                CloseConfig();
-                return;
-            }
-
-            if (GUI.Button(cancel, "Cancel", TortalUITheme.Primary))
-            {
-                CloseConfig();
-                return;
-            }
-
-            GUI.Label(TortalUITheme.FooterLine(win),
-                      "A PIN is required from anyone but you and the server admins.", TortalUITheme.Footer);
-
-            // Last, so it draws over the window it belongs to rather than under it.
-            if (_iconPulloutOpen) DrawIconPullout(win, iconChoices);
+            // What the old footer said, now a wrapped note in the body: the footer says how to close and move (rule 6).
+            GUI.Label(new Rect(body.x, y, body.width, Mathf.Max(lineH * 2f, body.yMax - y)), TortalText.L("tortal_cfg_pin_note"), WrapNote);
         }
 
         // The broadcast badge in the top-left of the picture: a pulsing light and a word, the way every
@@ -1776,7 +2140,7 @@ namespace TortalPortal
         {
             if (!isLive && !warming) return;
 
-            string label = isLive ? "LIVE" : "GOING LIVE";
+            string label = TortalText.L(isLive ? "tortal_album_live" : "tortal_album_going_live");
 
             // Red for live, amber for warming, and they pulse at different rates so the two states are
             // told apart at a glance rather than by reading the word.
@@ -1784,23 +2148,22 @@ namespace TortalPortal
             float speed = isLive ? 3.2f : 1.5f;
             light.a = 0.40f + 0.60f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * speed));
 
-            float pad = TortalUITheme.S(7f);
-            float h = TortalUITheme.S(24f);
-            float dot = TortalUITheme.S(11f);
-            float textW = TortalUITheme.Value.CalcSize(new GUIContent(label)).x;
+            float pad = GiltFrameTheme.S(7f);
+            float h = GiltFrameTheme.S(24f);
+            float dot = GiltFrameTheme.S(11f);
+            float textW = GiltFrameTheme.Value.CalcSize(new GUIContent(label)).x;
 
             Rect pill = new Rect(image.x + pad, image.y + pad, dot + textW + pad * 3f, h);
 
             // Dark plate under it, because this sits over whatever the destination happens to look like -
             // a snowfield would swallow amber text entirely.
-            TortalUITheme.DrawFill(pill, new Color(0f, 0f, 0f, 0.66f));
-            TortalUITheme.DrawOutline(pill, new Color(light.r, light.g, light.b, 0.85f), 1f);
-            TortalUITheme.DrawDot(new Rect(pill.x + pad, pill.y + (h - dot) * 0.5f, dot, dot), light);
+            GiltFrameTheme.DrawFill(pill, new Color(0f, 0f, 0f, 0.66f));
+            GiltFrameTheme.DrawOutline(pill, new Color(light.r, light.g, light.b, 0.85f), 1f);
+            GiltFrameTheme.DrawDot(new Rect(pill.x + pad, pill.y + (h - dot) * 0.5f, dot, dot), light);
 
             Rect textRect = new Rect(pill.x + pad * 2f + dot, pill.y, textW + pad, h);
-            GUI.Label(textRect, $"<color=#FFFFFF>{label}</color>", TortalUITheme.Value);
+            GUI.Label(textRect, $"<color=#FFFFFF>{label}</color>", GiltFrameTheme.Value);
         }
-
         // ---- preview ---------------------------------------------------------------------------------------
 
         // ImageConversion.LoadImage also has a ReadOnlySpan<byte> overload typed against netstandard 2.1,

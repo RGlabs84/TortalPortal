@@ -3,7 +3,7 @@
 # 🌀 TortalPortal
 
 ![ᚱ TORTALPORTAL · EVERY GATE ON ONE MAP](https://img.shields.io/badge/TORTALPORTAL-EVERY_GATE_ON_ONE_MAP-15803d?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMyAxM1YxTDggNEwzIDdMOCAxMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjN2ViOTk0IiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPC9zdmc%2B)
-![VERSION · 1.6.6](https://img.shields.io/badge/VERSION-1.6.6-8b1e1e?style=for-the-badge&labelColor=1b1b1b)
+![VERSION · 1.7.0](https://img.shields.io/badge/VERSION-1.7.0-8b1e1e?style=for-the-badge&labelColor=1b1b1b)
 ![CLIENT + SERVER · SERVER-SYNCED](https://img.shields.io/badge/CLIENT_%2B_SERVER-SERVER--SYNCED-1f4e79?style=for-the-badge&labelColor=1b1b1b)
 
 | 🗺️ **Every gate** | 📸 **Photos** | 💀 **Corpse run** | 🛡️ **Unbreakable** |
@@ -20,17 +20,21 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 
 ---
 
-![ᛞ NEW IN 1.6.6 · IT TELLS YOU WHY](https://img.shields.io/badge/NEW_IN_1.6.6-IT_TELLS_YOU_WHY-8b1e1e?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMSAyVjEyTDkgMlYxMkwxIDIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2JmODM4MyIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg%3D%3D)
+![ᛞ NEW IN 1.7.0 · WHO MAY PASS, IN YOUR LANGUAGE](https://img.shields.io/badge/NEW_IN_1.7.0-WHO_MAY_PASS%2C_IN_YOUR_LANGUAGE-8b1e1e?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMSAyVjEyTDkgMlYxMkwxIDIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2JmODM4MyIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg%3D%3D)
 
-**Walk up to a portal with ore or metal in your bag and it now says so, in the middle of the screen, naming what is stopping you.**
+**Choose who may use each portal, move every window where you want it, and read it all in your own language.**
 
 | You | It |
 |---|---|
-| **reach a portal carrying something that can't travel** | the centre of the screen reads *You can't teleport with: Copper Ore, Tin Ore*, so a quiet gate no longer looks broken |
-| **store or drop the items** | the destination window opens as usual |
-| **run an item filter** | the names follow your server's `FilterMode`, `WhitelistItems` and `BlacklistItems`, the same rules the gate uses |
+| **press Access in a portal's configuration** | pick **Public**, **Owner only**, **Guild** (Smoothbrain's Guilds) or **Admins only**: everyone else never sees it as a destination and cannot leave by it |
+| **drag a window by any empty part** | it stays there, remembered when you let go (`DestinationWindowX` and friends, local to you) |
+| **play on a short screen** | the window never runs off the bottom: its contents scroll |
+| **press Esc** | closes the window that is open, and only that: the pause menu stays shut |
+| **give a gate a map icon** | eight new place marks to pick from: longhouse, farm, mine, forge, dock, trader, crypt and boss altar |
+| **hover a button** | a short note at the cursor says what it does |
+| **set Valheim to German, French, Spanish, Portuguese (Brazil), Russian, Polish, Chinese, Korean or Japanese** | every window, message and gate text follows, biomes in the game's own words |
 
-🔹 Once per walk-up, never repeated while you stand there · 🔹 Silent at a concealed gate nobody has found, so it can't give one away
+🔹 **Server and every player must update together: 1.7.0 is the new minimum version** · 🔹 The nine translations are **machine translations**, not yet checked by a native speaker · 🔹 **Fix a word, or add your language:** drop a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/`; `TEMPLATE-English.json` beside it lists every key · 🔹 Portal names and config setting names stay as they are · 🔹 Without Guilds installed, a Guild portal acts as Owner only
 
 ---
 
@@ -56,7 +60,7 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 | 📍 **look at the map** | every gate is marked; your chosen one is drawn larger and in red |
 | 🖱️ **click a marker** | selects that gate; click it again to travel |
 | 💛 **star a gate** | favorites sort to the top, and the window opens as a one-click strip of them |
-| 🎯 **give a gate an icon** | each portal picks its own map mark from a grid: eight ship in the box, and you can add your own |
+| 🎯 **give a gate an icon** | each portal picks its own map mark from a grid: sixteen ship in the box (eight new places in 1.7.0: longhouse, farm, mine, forge, dock, trader, crypt, altar), and you can add your own |
 
 <details>
 <summary>📖 <b>Read the saga</b> — where the list comes from, and why it is always complete</summary>
@@ -349,7 +353,7 @@ Typed at the server console they run there; typed in a client console they go to
 
 ![ᛚ SETTINGS · CONFIGURATION MANAGER · F1](https://img.shields.io/badge/SETTINGS-CONFIGURATION_MANAGER_%C2%B7_F1-b8860b?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMyAxM1YxTDggNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZDdiYzc4IiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPC9zdmc%2B)
 
-66 settings: 39 🔒 server-synced, 27 🖥️ local, in `wubarrk.TortalPortal.cfg`. Your settings are carried across updates when the file changes shape, with a backup beside it.
+72 settings: 39 🔒 server-synced, 33 🖥️ local, in `wubarrk.TortalPortal.cfg`. Your settings are carried across updates when the file changes shape, with a backup beside it.
 
 <details>
 <summary>🔒 <b>Server-synced</b> — set on the server, locked to admins</summary>

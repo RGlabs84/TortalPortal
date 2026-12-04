@@ -521,9 +521,13 @@ namespace TortalPortal
                 origin.Position, origin.Rotation, grave.Position, grave.Rotation, tag, 0);
             Plugin.Log.LogInfo($"TortalPortal: corpse gate raised for player {playerId} - {(atBed ? "bed" : "world spawn")} side at {Fmt(origin.Position)}, grave side at {Fmt(grave.Position)}, {Vector3.Distance(origin.Position, grave.Position):0}m apart.");
 
-            string whereText = atBed ? "near your bed" : "at the world spawn";
-            string noteText = grave.ReanchoredFromInterior ? " It comes out at the dungeon entrance." : "";
-            QueueToast(playerId, $"A corpse gate has opened {whereText}.{noteText}");
+            // English on the wire (9L trap 2): the receiving 1.7.0 client matches it back to its key and shows it in
+            // its own language; a 1.6.6 client shows it as sent. Four whole sentences rather than glued halves, so each
+            // language can order its own.
+            string key = atBed
+                ? (grave.ReanchoredFromInterior ? "tortal_wire_corpse_open_bed_dungeon" : "tortal_wire_corpse_open_bed")
+                : (grave.ReanchoredFromInterior ? "tortal_wire_corpse_open_spawn_dungeon" : "tortal_wire_corpse_open_spawn");
+            QueueToast(playerId, TortalText.Wire(key));
         }
 
         // held: the message waits for the player however long it takes, and is dropped only when their gate is.
@@ -654,7 +658,7 @@ namespace TortalPortal
                     Plugin.Log.LogInfo($"TortalPortal: corpse gate for player {playerId} closed - {(tombGone ? "the grave is gone" : "it timed out")}.");
                     if (ServerPeers.TryFind(playerId, out ConnectedCharacter who))
                     {
-                        ServerPeers.Toast(who, tombGone ? "Your grave has been recovered - the corpse gate has closed." : "The corpse gate has closed.");
+                        ServerPeers.Toast(who, TortalText.Wire(tombGone ? "tortal_wire_grave_recovered" : "tortal_wire_gate_closed"));
                     }
                     continue;
                 }
@@ -1023,14 +1027,14 @@ namespace TortalPortal
                 if (IsOrigin(zdo))
                 {
                     __result = mine
-                        ? "Corpse gate\n[<color=yellow><b>$KEY_Use</b></color>] Travel to your grave"
-                        : "Corpse gate\n<color=grey>Not yours</color>";
+                        ? TortalText.L("tortal_hover_corpse_gate") + "\n[<color=yellow><b>$KEY_Use</b></color>] " + TortalText.L("tortal_hover_travel_grave")
+                        : TortalText.L("tortal_hover_corpse_gate") + "\n<color=grey>" + TortalText.L("tortal_hover_not_yours") + "</color>";
                 }
                 else
                 {
                     __result = mine
-                        ? "Corpse gate\n<color=grey>One way - it closes when your grave is emptied</color>"
-                        : "Corpse gate\n<color=grey>Not yours</color>";
+                        ? TortalText.L("tortal_hover_corpse_gate") + "\n<color=grey>" + TortalText.L("tortal_hover_one_way") + "</color>"
+                        : TortalText.L("tortal_hover_corpse_gate") + "\n<color=grey>" + TortalText.L("tortal_hover_not_yours") + "</color>";
                 }
                 __result = Localization.instance.Localize(__result);
                 return false;
