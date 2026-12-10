@@ -23,9 +23,20 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 
 ---
 
-{{rune ᛞ | NEW IN {{version}} | WHO MAY PASS, IN YOUR LANGUAGE | 8b1e1e}}
+{{rune ᛞ | NEW IN {{version}} | KEEP YOUR GATES TO YOURSELVES | 8b1e1e}}
 
-**Choose who may use each portal, move every window where you want it, and read it all in your own language.**
+**On a server where people would rather not advertise where they live, an ordinary portal can now be its builder's business alone.**
+
+| You | It |
+|---|---|
+| **run the server, and set {{key HidePublicPortalsFromOthers}}** | a Public portal shows on the map and in the travel list of its builder, their guild (Smoothbrain's Guilds) and admins only |
+| **are an admin, and build a portal** | yours stay public for everybody: the shared hubs keep working |
+| **turn it off again** | every portal is back as it was: nothing is ever written to them |
+
+🔹 **Only the server needs {{version}}:** players on 1.7.0 join as they are · 🔹 Off by default · 🔹 A builder who has not logged in since the server got {{version}} counts as an ordinary player until they do · 🔹 A portal you find in the world still lets you leave by it · 🔹 It hides portals, it does not encrypt them: the list still reaches every player's game
+
+<details>
+<summary>🕰️ <b>From 1.7.0</b>: who may use each portal, windows that move, ten languages</summary>
 
 | You | It |
 |---|---|
@@ -37,7 +48,9 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 | **hover a button** | a short note at the cursor says what it does |
 | **set Valheim to German, French, Spanish, Portuguese (Brazil), Russian, Polish, Chinese, Korean or Japanese** | every window, message and gate text follows, biomes in the game's own words |
 
-🔹 **Server and every player must update together: 1.7.0 is the new minimum version** · 🔹 The nine translations are **machine translations**, not yet checked by a native speaker · 🔹 **Fix a word, or add your language:** drop a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/`; `TEMPLATE-English.json` beside it lists every key · 🔹 Portal names and config setting names stay as they are · 🔹 Without Guilds installed, a Guild portal acts as Owner only
+🔹 1.7.0 is the lowest version a server and its players can mix · 🔹 The nine translations are **machine translations**, not yet checked by a native speaker · 🔹 **Fix a word, or add your language:** drop a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/`; `TEMPLATE-English.json` beside it lists every key · 🔹 Portal names and config setting names stay as they are · 🔹 Without Guilds installed, a Guild portal acts as Owner only
+
+</details>
 
 ---
 
@@ -332,7 +345,7 @@ Typed at the server console they run there; typed in a client console they go to
 
 | Section | Settings |
 |---|---|
-| 2 Limits (server's own file) | {{key PortalExportIntervalSeconds}} |
+| 2 Limits (server's own file) | {{key PortalExportIntervalSeconds}} · {{key HidePublicPortalsFromOthers}} |
 | 3 Features: window | {{key MenuCloseMargin}} · {{key MenuRequireVerticalLineOfSight}} · {{key ShowDestinationPreviews}} · {{key OpenFavoritesView}} · {{key FocusSearchOnOpen}} · {{key UITextScale}} · {{key UIFontSizeDelta}} |
 | 3 Features: map | {{key ShowPortalPinsOnMap}} · {{key PortalPinIcon}} · {{key DefaultPinIcon}} |
 | 3 Features: gateway | {{key VFXOrbHeightOffset}} · {{key VFXWakeDistance}} · {{key VFXIntensity}} · {{key VFXBrightness}} · {{key VFXSwirlDensity}} · {{key VFXTintPortalFrame}} |

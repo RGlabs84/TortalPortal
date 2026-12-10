@@ -82,6 +82,14 @@ namespace TortalAutoTest
             }) { IsBackground = true, Name = "TortalAutoTest backstop" };
             backstop.Start();
 
+            // The dedicated server's half of the joined test (Join.cs): no menus, no player.
+            if (MpRole == "server")
+            {
+                mainRoutine = StartCoroutine(JoinServerMain());
+                StartCoroutine(Watchdog());
+                return;
+            }
+
             // Nothing that touches the engine runs here (DDPlaytest: setting engine state from Awake crashed the
             // graphics thread). Main waits for FejdStartup first.
             mainRoutine = StartCoroutine(Main());
@@ -274,6 +282,13 @@ namespace TortalAutoTest
             }
             StartCoroutine(Mute());
             yield return new WaitForSecondsRealtime(4f);
+
+            if (!string.IsNullOrEmpty(MpTarget))
+            {
+                yield return JoinClientMain();
+                yield return Quit();
+                yield break;
+            }
 
             yield return RunPhase("A", "boot", PhaseA);
             yield return RunPhase("W", "into a single-player world", EnterWorld);

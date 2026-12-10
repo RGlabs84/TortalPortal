@@ -1,6 +1,14 @@
-# Changelog - TortalPortal
+# Changelog
 
-## [1.7.0] — 2026-12-04
+## [1.7.1] - Keep Your Gates To Yourselves (2026-12-10)
+
+*Only the server needs this version. Players on 1.7.0 and 1.7.1 can join a 1.7.1 server, and a 1.7.1 player can join a 1.7.0 one. On a server with a mod pack or a mod whitelist, players should stay on the version it names.*
+
+- **New server setting `HidePublicPortalsFromOthers` (section 2 - Limits, off by default, not sent to players).** When on, every portal that is Public is shown to players as private: it is not on their map and not in their destination list, except for the player who built it, the builder's Smoothbrain Guilds guild and admins. Portals built by admins, and ones with no builder on record, stay public as shared hubs. Nothing is written to any portal, so switching it off brings every portal back at the next index refresh.
+- A builder the server has not seen connect since this build counts as an ordinary player until they log in once, so their portals are owner-only for others in the meantime (or their guild's, when exactly one guild member has their character name). The server now keeps each player's platform id beside the name register, in `playerhosts.json`.
+- Standing at a portal you have found still lets you leave by it; this setting only hides portals from the lists.
+
+## [1.7.0] - Who May Pass, In Your Language (2026-12-04)
 
 *⚠️ **Floor raised: `MinimumRequiredVersion` is now 1.7.0.** The server and every player must update together. Portal access profiles travel in the server's portal index, and a 1.6.6 player cannot read them: they would see, mark and open every restricted portal. The server's messages still go out in English, and a 1.7.0 player sees them in their own language.*
 
@@ -33,7 +41,7 @@
 - **Fix a word, or add your language**: put a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/` (for example `German/fix.json` with `{ "tortal_ui_close": "Schließen" }`). `TEMPLATE-English.json` beside that folder lists every key in English. A broken file is skipped with a warning.
 - Portal names, owners and the setting names in the config file stay as they are.
 
-## [1.6.6] — 2026-11-27
+## [1.6.6] - 2026-11-27
 
 *No floor change: `MinimumRequiredVersion` stays at **1.5.0**. The notice is shown by each player's own client; nothing on the wire changed.*
 
@@ -42,7 +50,7 @@
 - The names follow the same rules as the gate: vanilla's metal and ore ban (and its hard block that no setting lifts), the portal's own allow-all flag, the `TeleportAll` world key, and the server's `FilterMode` whitelist and blacklist.
 - Shown once per walk-up, cleared when you step away. Never at a concealed gate nobody has found, and on a corpse gate only to its owner at the bed end.
 
-## [1.6.5] — 2026-11-27
+## [1.6.5] - 2026-11-27
 
 *No floor change: `MinimumRequiredVersion` stays at **1.5.0**. The ward runs on each player's own client; a client below 1.6.5 simply gets no ward, and the new setting is one more synced float.*
 
@@ -56,7 +64,7 @@
 - **A corpse gate reached within 2 s of respawning (or of any teleport) no longer goes dead.** The game refuses a teleport for 2 s after the last one, and the gate counted that refused trip as used, so it did nothing until you walked away and came back. It now tries again until the trip starts. Found by the new in-game test.
 - Checked in a single-player Valheim 1.0.31 client run: die 250 m out, respawn, through the gate, ward up 20 s, a hit refused, still up at 18 s, gone at 21 s, hits land; a swing ends it; 0 turns it off.
 
-## [1.6.4] — 2026-11-23
+## [1.6.4] - 2026-11-23
 
 *No floor change: `MinimumRequiredVersion` stays at **1.5.0**. The server leaves skipped gates out of the destination index, so even a 1.6.2 client is never offered one, and nothing on the wire changed shape; the new setting is one more synced string. A client below 1.6.4 still takes a skipped gate over for itself when it walks up to one, which affects only that player.*
 
@@ -72,12 +80,12 @@
 - **The package now ships `plugins/TortalPortal.pdb`**, matching the DLL, so an error in a player's log carries file and line numbers. Built deterministic and path-mapped with SourceLink off, so neither file records the builder's home folder.
 - **The store README moves to schema v3.1**: rune-sealed banners, a HUD strip, one "new in" section, and a ledger of default dials read straight from the code, so the page cannot drift from the DLL. The full detail that used to live on the page is here in the changelog.
 
-## [1.6.3] — 2026-11-12
+## [1.6.3] - 2026-11-12
 
 - Store page rewritten to the new layout, and now the same on every store. The website link now goes to https://ravenirongames.com/.
 - No change to the mod: `TortalPortal.dll` is the same file as in 1.6.2.
 
-## [1.6.2] — 2026-11-01
+## [1.6.2] - 2026-11-01
 
 *A rebuild for Valheim 1.0.21 (network version 41). No floor change: `MinimumRequiredVersion` stays at **1.5.0**, nothing on the wire and nothing written to the world.*
 

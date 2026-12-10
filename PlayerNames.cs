@@ -1,4 +1,5 @@
 using BepInEx;
+using Splatform;
 using Newtonsoft.Json;
 using System;
 using System.Collections;
@@ -30,6 +31,12 @@ namespace TortalPortal
     //               retroactive rather than merely eventually-correct.
     //   Claim     - the 1.4.0 client-side post, kept as a backstop for the player whose character ZDO the
     //               server cannot resolve yet.
+    //
+    // 1.7.1 adds a fourth fact beside the name: the player's PLATFORM id (the socket's host name, the id the adminlist and
+    // Smoothbrain's Guilds are keyed by), kept in a second file, playerhosts.json. It is what lets the server say whether
+    // a portal's builder is an admin or in a guild even while they are offline (PrivatePortals). It comes from the peer's
+    // own socket during the harvest and from nowhere else: the client's name claim says nothing about it. The first host
+    // seen for a playerID stands - a character ZDO is client-written, so a later peer cannot take over somebody's id.
     //
     // The export never drops a row it cannot name: "someone with ID 7204... owns nine portals" is true and
     // worth exporting, and it becomes a name later without the count ever having been wrong.
@@ -65,6 +72,7 @@ namespace TortalPortal
 
         private static string StoreDir => Path.Combine(Paths.ConfigPath, "TortalPortal");
         private static string StorePath => Path.Combine(StoreDir, "playernames.json");
+        private static string HostsPath => Path.Combine(StoreDir, "playerhosts.json");
 
         // playerID -> display name, held on the server. A client has no use for anybody's name but its own.
         //
@@ -78,6 +86,10 @@ namespace TortalPortal
         // can say who is online right now, and it goes stale the moment somebody disconnects - which costs
         // nothing, because it is only ever read intersected against ZNet's current peer list.
         private static readonly Dictionary<long, long> Session = new Dictionary<long, long>();
+
+        // playerID -> platform id, for the same server-only use, and read back by the cloak for offline builders.
+        private static readonly Dictionary<long, string> Hosts = new Dictionary<long, string>();
+        private static bool _hostsLoadFailed;
 
         private static bool _loaded;
 
@@ -133,8 +145,10 @@ namespace TortalPortal
 
             Names.Clear();
             Session.Clear();
+            Hosts.Clear();
             _loaded = false;
             _loadFailed = false;
+            _hostsLoadFailed = false;
         }
 
         private static void StopRoutine(ref Coroutine routine)
@@ -162,7 +176,7 @@ namespace TortalPortal
             try
             {
                 if (ZNet.instance == null || !ZNet.instance.IsServer() || ZDOMan.instance == null) return;
-                if (!Configuration.enablePortalExport.Value) return;
+                if (!RegisterWanted()) return;
 
                 foreach (ZNetPeer peer in ZNet.instance.GetPeers())
                 {
@@ -185,6 +199,9 @@ namespace TortalPortal
                     if (string.IsNullOrWhiteSpace(name) || IsPlaceholder(name)) name = peer.m_playerName;
 
                     Record(peer.m_uid, id, name);
+
+                    // From the socket, never from the client's word: the same string ZNet.IsAdmin is asked about.
+                    RememberHost(id, peer.m_socket != null ? peer.m_socket.GetHostName() : null);
                 }
 
                 // A listen host never appears in its own peer list, and its profile is a real one being
@@ -192,7 +209,11 @@ namespace TortalPortal
                 if (!ZNet.instance.IsDedicated() && Game.instance != null)
                 {
                     PlayerProfile profile = Game.instance.GetPlayerProfile();
-                    if (profile != null) Record(0L, profile.GetPlayerID(), profile.GetName());
+                    if (profile != null)
+                    {
+                        Record(0L, profile.GetPlayerID(), profile.GetName());
+                        RememberHost(profile.GetPlayerID(), LocalPlatformId());
+                    }
                 }
             }
             catch (Exception ex)
@@ -245,7 +266,7 @@ namespace TortalPortal
 
                 // Re-read every chunk rather than once at the top: an admin turning the export off partway
                 // through a scan means the scan stops there, and nothing it has already found is written.
-                if (!Configuration.enablePortalExport.Value) { state.Done = true; state.Named = 0; return; }
+                if (!RegisterWanted()) { state.Done = true; state.Named = 0; return; }
 
                 if (state.Buckets == null)
                 {
@@ -417,6 +438,40 @@ namespace TortalPortal
             return !string.IsNullOrWhiteSpace(name) && Placeholders.Contains(name.Trim());
         }
 
+        // The register is kept for the export, and since 1.7.1 for the cloak as well: a server that hides public portals needs
+        // its builders' names and platform ids even with the export off.
+        private static bool RegisterWanted()
+        {
+            return Configuration.enablePortalExport.Value || Configuration.hidePublicPortalsFromOthers.Value;
+        }
+
+        // The listen host's own platform id, in the form Guilds and the adminlist use ("Steam_7656...").
+        public static string LocalPlatformId()
+        {
+            try { return PlatformManager.DistributionPlatform?.LocalUser?.PlatformUserID.ToString(); }
+            catch { return null; }
+        }
+
+        private static bool RememberHost(long playerID, string host)
+        {
+            if (playerID == 0 || string.IsNullOrWhiteSpace(host)) return false;
+            Load();
+
+            host = host.Trim();
+            if (host.Length > MaxNameLength) return false;
+            if (Hosts.TryGetValue(playerID, out string known))
+            {
+                if (!string.Equals(known, host, StringComparison.OrdinalIgnoreCase) && !AccessCloak.PlatformIdsMatch(known, host))
+                    Configuration.LogDebug($"Player-name register: {playerID} is already bound to {known}; a connection from {host} claiming it was not taken.");
+                return false;
+            }
+
+            Hosts[playerID] = host;
+            Configuration.LogDebug($"Player-name register: {playerID} plays from {host}.");
+            SaveHosts();
+            return true;
+        }
+
         // ---- reading ---------------------------------------------------------------------------------------
 
         // Null rather than a placeholder when the owner has not been seen since this feature was installed.
@@ -425,6 +480,13 @@ namespace TortalPortal
         {
             Load();
             return Names.TryGetValue(playerID, out string name) ? name : null;
+        }
+
+        // Null while the player has not connected since 1.7.1 (or since the cloak or the export was first on).
+        public static string HostOf(long playerID)
+        {
+            Load();
+            return Hosts.TryGetValue(playerID, out string host) ? host : null;
         }
 
         public static HashSet<long> OnlinePlayerIDs()
@@ -467,30 +529,54 @@ namespace TortalPortal
 
             try
             {
-                if (!File.Exists(StorePath)) return;
-
-                Dictionary<long, string> stored =
-                    JsonConvert.DeserializeObject<Dictionary<long, string>>(File.ReadAllText(StorePath));
-                if (stored == null) return;
-
-                foreach (KeyValuePair<long, string> pair in stored)
+                if (File.Exists(StorePath))
                 {
-                    if (pair.Key == 0 || string.IsNullOrWhiteSpace(pair.Value)) continue;
-
                     // Drops the one row 1.4.0 was capable of writing on a dedicated server - the server's own
                     // empty profile - so an existing register cleans itself up on the next write rather than
                     // carrying "Stranger" forward for good.
-                    if (IsPlaceholder(pair.Value)) continue;
+                    foreach (KeyValuePair<long, string> pair in RegisterFiles.ParseNames(File.ReadAllText(StorePath), IsPlaceholder))
+                        Names[pair.Key] = pair.Value;
 
-                    Names[pair.Key] = pair.Value;
+                    Configuration.LogDebug($"Player-name register: {Names.Count} names read from disk.");
                 }
-
-                Configuration.LogDebug($"Player-name register: {Names.Count} names read from disk.");
             }
             catch (Exception ex)
             {
                 _loadFailed = true;
                 Plugin.Log.LogError($"TortalPortal: the player-name register could not be read, and will not be overwritten while that is true - fix or remove {StorePath} to start a fresh one. Reason: {ex}");
+            }
+
+            // A register from before 1.7.1 has no such file, and that is simply "nobody's platform id known yet".
+            try
+            {
+                if (!File.Exists(HostsPath)) return;
+                foreach (KeyValuePair<long, string> pair in RegisterFiles.ParseHosts(File.ReadAllText(HostsPath)))
+                    Hosts[pair.Key] = pair.Value;
+                Configuration.LogDebug($"Player-name register: {Hosts.Count} platform ids read from disk.");
+            }
+            catch (Exception ex)
+            {
+                _hostsLoadFailed = true;
+                Plugin.Log.LogError($"TortalPortal: the platform-id register could not be read, and will not be overwritten while that is true - fix or remove {HostsPath} to start a fresh one (until then builders count as unknown). Reason: {ex}");
+            }
+        }
+
+        private static void SaveHosts()
+        {
+            if (_hostsLoadFailed) return;
+
+            try
+            {
+                Directory.CreateDirectory(StoreDir);
+
+                string tmp = HostsPath + ".tmp";
+                File.WriteAllText(tmp, RegisterFiles.WriteHosts(Hosts));
+                if (File.Exists(HostsPath)) File.Replace(tmp, HostsPath, null);
+                else File.Move(tmp, HostsPath);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogError($"TortalPortal: the platform-id register could not be written - platform ids will be read again next session. Reason: {ex}");
             }
         }
 

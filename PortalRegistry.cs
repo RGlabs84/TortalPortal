@@ -353,6 +353,7 @@ namespace TortalPortal
 
                 // Assigning fires ConfigSync's broadcast to every connected peer.
                 SyncedIndex.Value = blob;
+                if (_lastCloak != null) Plugin.Log.LogInfo(_lastCloak.Summary(_lastPortalCount));
                 Configuration.LogDebug($"Published portal index ({blob.Length} chars, {_lastNamedCount}/{_lastPortalCount} owners named){(force ? " - startup backfill." : ".")}");
             }
             catch (Exception ex)
@@ -366,6 +367,10 @@ namespace TortalPortal
         // identical from a client.
         private static int _lastNamedCount;
         private static int _lastPortalCount;
+
+        // The cloak's pass for the index just encoded, kept to say what it did when that index is actually published. Null
+        // while HidePublicPortalsFromOthers is off.
+        private static PrivatePortals.Pass _lastCloak;
 
         private static string Encode(List<ZDO> portals)
         {
@@ -475,22 +480,22 @@ namespace TortalPortal
 
         // 1.7.0, written last: only the portals that are not public, so a world where nobody restricts a gate pays
         // five bytes for the whole block.
+        //
+        // 1.7.1: with HidePublicPortalsFromOthers on, a portal stored Public is announced as owner-only or its builder's guild
+        // instead (PrivatePortals, AccessCloak). Same block, same fields: a 1.7.0 client reads it as it always has. With the
+        // setting off the rows are exactly what 1.7.0 wrote.
         private static void EncodeAccessExtension(ZPackage pkg, List<ZDO> portals)
         {
-            var rows = new List<int>();
-            for (int i = 0; i < portals.Count; i++)
-                if (PortalAccess.Read(portals[i]) != PortalAccessProfile.Public) rows.Add(i);
+            var stored = new List<StoredAccess>(portals.Count);
+            foreach (ZDO zdo in portals)
+                stored.Add(new StoredAccess(PortalAccess.Read(zdo), zdo.GetInt(PortalAccess.GuildIdKey, 0),
+                                            zdo.GetString(PortalAccess.GuildNameKey) ?? "", zdo.GetLong(ZDOVars.s_creator)));
 
-            pkg.Write(AccessExtensionVersion);
-            pkg.Write(rows.Count);
-            foreach (int i in rows)
-            {
-                ZDO zdo = portals[i];
-                pkg.Write(i);
-                pkg.Write((int)PortalAccess.Read(zdo));
-                pkg.Write(zdo.GetInt(PortalAccess.GuildIdKey, 0));
-                pkg.Write(zdo.GetString(PortalAccess.GuildNameKey) ?? "");
-            }
+            PrivatePortals.Pass cloak = PrivatePortals.Begin();
+            _lastCloak = cloak;
+
+            AccessCloak.WriteBlock(pkg, AccessExtensionVersion,
+                AccessCloak.BuildRows(stored, cloak != null, cloak != null ? (Func<long, BuilderFacts>)cloak.BuilderOf : null, cloak?.Tally));
         }
     }
 }

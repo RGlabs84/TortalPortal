@@ -48,7 +48,10 @@ namespace TortalPortal
         public static ConfigSync configSync = new ConfigSync("wubarrk.TortalPortal")
         {
             DisplayName = "Total Portal Control System",
-            CurrentVersion = "1.7.0",
+            CurrentVersion = "1.7.1",
+            // NO floor change for 1.7.1, a server-side build: HidePublicPortalsFromOthers only changes what the index's access
+            // block says (PrivatePortals), in the shape 1.7.0 already reads. A 1.7.1 server and 1.7.0 clients accept each
+            // other, in both directions (ConfigSync.IsVersionOk compares each side's CurrentVersion with the other's floor).
             // NO floor change for 1.6.6 either: the can't-teleport notice is client-only text, nothing on the wire.
             // NO floor change for 1.6.5, which adds the grave ward (CorpseRunArrivalWardSeconds). The ward runs
             // entirely on the arriving player's own client; an older client gets no ward and reads the new synced
@@ -178,6 +181,7 @@ namespace TortalPortal
         public static ConfigEntry<bool> adminBypass;
         public static ConfigEntry<bool> enablePortalExport;
         public static ConfigEntry<float> portalExportIntervalSeconds;
+        public static ConfigEntry<bool> hidePublicPortalsFromOthers;
         public static ConfigEntry<bool> allowTames;
         public static ConfigEntry<float> tameFollowRadius;
         public static ConfigEntry<bool> allowMountedTeleport;
@@ -273,6 +277,11 @@ namespace TortalPortal
                 new ConfigDescription("How often that file is rewritten, in seconds. It is a whole-world portal count, so there is little point going faster than the portal index itself refreshes.",
                                       new AcceptableValueRange<float>(15f, 900f)));
             
+            // The server's own file and never synced: a 1.7.0 client must not see an entry it has no field for, and no client
+            // has any use for it - the server just says something else in the index it publishes.
+            hidePublicPortalsFromOthers = config.Bind("2 - Limits", "HidePublicPortalsFromOthers", false,
+                "Server only, off by default, never sent to players. On: every portal whose access is Public is announced to players as private, so it shows on nobody's map and in nobody's destination list except its builder's, the builder's Smoothbrain Guilds guild and admins - even for players still on 1.7.0. Portals built by admins (and admin-spawned ones) stay public, as shared hubs. Nothing is written to any portal: turn it off and every portal is listed as before at the next index refresh. A builder the server has not seen connect since 1.7.1 counts as ordinary, so their portals are owner-only until they log in once. Standing at a portal you have found still lets you leave by it.");
+
             allowTames = config.Bind("3 - Features", "AllowTames", true, "If true, tameable creatures near the player will teleport with them.");
             tameFollowRadius = config.Bind("3 - Features", "TameFollowRadius", 10f,
                 new ConfigDescription("How far around you, in metres, following tames are picked up when you teleport. Only tames actually set to follow you come along.",
