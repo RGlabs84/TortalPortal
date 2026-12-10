@@ -3,7 +3,7 @@
 # 🌀 TortalPortal
 
 ![ᚱ TORTALPORTAL · EVERY GATE ON ONE MAP](https://img.shields.io/badge/TORTALPORTAL-EVERY_GATE_ON_ONE_MAP-15803d?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMyAxM1YxTDggNEwzIDdMOCAxMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjN2ViOTk0IiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPC9zdmc%2B)
-![VERSION · 1.7.0](https://img.shields.io/badge/VERSION-1.7.0-8b1e1e?style=for-the-badge&labelColor=1b1b1b)
+![VERSION · 1.7.1](https://img.shields.io/badge/VERSION-1.7.1-8b1e1e?style=for-the-badge&labelColor=1b1b1b)
 ![CLIENT + SERVER · SERVER-SYNCED](https://img.shields.io/badge/CLIENT_%2B_SERVER-SERVER--SYNCED-1f4e79?style=for-the-badge&labelColor=1b1b1b)
 
 | 🗺️ **Every gate** | 📸 **Photos** | 💀 **Corpse run** | 🛡️ **Unbreakable** |
@@ -20,9 +20,20 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 
 ---
 
-![ᛞ NEW IN 1.7.0 · WHO MAY PASS, IN YOUR LANGUAGE](https://img.shields.io/badge/NEW_IN_1.7.0-WHO_MAY_PASS%2C_IN_YOUR_LANGUAGE-8b1e1e?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMSAyVjEyTDkgMlYxMkwxIDIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2JmODM4MyIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg%3D%3D)
+![ᛞ NEW IN 1.7.1 · KEEP YOUR GATES TO YOURSELVES](https://img.shields.io/badge/NEW_IN_1.7.1-KEEP_YOUR_GATES_TO_YOURSELVES-8b1e1e?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMSAyVjEyTDkgMlYxMkwxIDIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2JmODM4MyIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg%3D%3D)
 
-**Choose who may use each portal, move every window where you want it, and read it all in your own language.**
+**On a server where people would rather not advertise where they live, an ordinary portal can now be its builder's business alone.**
+
+| You | It |
+|---|---|
+| **run the server, and set `HidePublicPortalsFromOthers`** | a Public portal shows on the map and in the travel list of its builder, their guild (Smoothbrain's Guilds) and admins only |
+| **are an admin, and build a portal** | yours stay public for everybody: the shared hubs keep working |
+| **turn it off again** | every portal is back as it was: nothing is ever written to them |
+
+🔹 **Only the server needs 1.7.1:** players on 1.7.0 join as they are · 🔹 Off by default · 🔹 A builder who has not logged in since the server got 1.7.1 counts as an ordinary player until they do · 🔹 A portal you find in the world still lets you leave by it · 🔹 It hides portals, it does not encrypt them: the list still reaches every player's game
+
+<details>
+<summary>🕰️ <b>From 1.7.0</b>: who may use each portal, windows that move, ten languages</summary>
 
 | You | It |
 |---|---|
@@ -34,7 +45,9 @@ Die, and a private gate to your grave waits by your bed. Lock your gates with a 
 | **hover a button** | a short note at the cursor says what it does |
 | **set Valheim to German, French, Spanish, Portuguese (Brazil), Russian, Polish, Chinese, Korean or Japanese** | every window, message and gate text follows, biomes in the game's own words |
 
-🔹 **Server and every player must update together: 1.7.0 is the new minimum version** · 🔹 The nine translations are **machine translations**, not yet checked by a native speaker · 🔹 **Fix a word, or add your language:** drop a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/`; `TEMPLATE-English.json` beside it lists every key · 🔹 Portal names and config setting names stay as they are · 🔹 Without Guilds installed, a Guild portal acts as Owner only
+🔹 1.7.0 is the lowest version a server and its players can mix · 🔹 The nine translations are **machine translations**, not yet checked by a native speaker · 🔹 **Fix a word, or add your language:** drop a JSON file in `BepInEx/config/TortalPortal/Translations/<Language>/`; `TEMPLATE-English.json` beside it lists every key · 🔹 Portal names and config setting names stay as they are · 🔹 Without Guilds installed, a Guild portal acts as Owner only
+
+</details>
 
 ---
 
@@ -353,7 +366,7 @@ Typed at the server console they run there; typed in a client console they go to
 
 ![ᛚ SETTINGS · CONFIGURATION MANAGER · F1](https://img.shields.io/badge/SETTINGS-CONFIGURATION_MANAGER_%C2%B7_F1-b8860b?style=for-the-badge&labelColor=1b1b1b&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDE2Ij48cGF0aCBkPSJNMyAxM1YxTDggNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZDdiYzc4IiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPC9zdmc%2B)
 
-72 settings: 39 🔒 server-synced, 33 🖥️ local, in `wubarrk.TortalPortal.cfg`. Your settings are carried across updates when the file changes shape, with a backup beside it.
+73 settings: 39 🔒 server-synced, 34 🖥️ local, in `wubarrk.TortalPortal.cfg`. Your settings are carried across updates when the file changes shape, with a backup beside it.
 
 <details>
 <summary>🔒 <b>Server-synced</b> — set on the server, locked to admins</summary>
@@ -375,7 +388,7 @@ Typed at the server console they run there; typed in a client console they go to
 
 | Section | Settings |
 |---|---|
-| 2 Limits (server's own file) | `PortalExportIntervalSeconds` |
+| 2 Limits (server's own file) | `PortalExportIntervalSeconds` · `HidePublicPortalsFromOthers` |
 | 3 Features: window | `MenuCloseMargin` · `MenuRequireVerticalLineOfSight` · `ShowDestinationPreviews` · `OpenFavoritesView` · `FocusSearchOnOpen` · `UITextScale` · `UIFontSizeDelta` |
 | 3 Features: map | `ShowPortalPinsOnMap` · `PortalPinIcon` · `DefaultPinIcon` |
 | 3 Features: gateway | `VFXOrbHeightOffset` · `VFXWakeDistance` · `VFXIntensity` · `VFXBrightness` · `VFXSwirlDensity` · `VFXTintPortalFrame` |

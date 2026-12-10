@@ -21,14 +21,6 @@ namespace TortalPortal
     //
     // Like the PIN, this is enforced by each player's own TortalPortal: the reason the 1.7.0 floor goes up is that a
     // 1.6.6 client cannot read the profile at all.
-    public enum PortalAccessProfile
-    {
-        Public = 0,
-        OwnerOnly = 1,
-        Guild = 2,
-        AdminsOnly = 3
-    }
-
     public static class PortalAccess
     {
         public const string ZdoKey = "TortalAccess";            // int: PortalAccessProfile

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Off-game check for 1.7.1's HidePublicPortalsFromOthers (the pattern TerroritySmellatory/tests uses): compiles the mod's REAL
+       AccessCloak.cs and PortalAccessProfile.cs against a stub ZPackage, and checks the decision, the register files, and that
+       the access block is byte-identical to 1.7.0's with the setting off and readable by 1.7.0's decoder with it on.
+       From the mod folder, through the gate: dotnet run, Release, project tools/access-cloak-check. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>TortalPortal.Check</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../AccessCloak.cs" Link="Mod/AccessCloak.cs" />
+    <Compile Include="../../PortalAccessProfile.cs" Link="Mod/PortalAccessProfile.cs" />
+  </ItemGroup>
+
+</Project>
